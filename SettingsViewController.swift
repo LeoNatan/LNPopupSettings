@@ -451,6 +451,7 @@ struct SettingsForm : View {
 	@AppStorage(.useScrollingPopupContent, store: .settings) var useScrollingPopupContent: Int = 0
 	
 	@AppStorage(.duoVerticalBarBehavior, store: .settings) var duoVerticalBarBehavior: Int = 0
+	@AppStorage(.duoPopupContentVerticalBarBehavior, store: .settings) var duoPopupContentVerticalBarBehavior: Int = 0
 	@AppStorage(.duoBarButtonItemAxisBehavior, store: .settings) var duoBarButtonItemAxisBehavior: Int = 0
 	@AppStorage(.duoEmbedContentInArrangementView, store: .settings) var duoEmbedContentInArrangementView: Bool = false
 	
@@ -903,6 +904,14 @@ struct SettingsForm : View {
 							}
 							.pickerStyle(.menu)
 							
+							Picker(selection: $duoPopupContentVerticalBarBehavior) {
+								LNText("Automatic").tag(UIVerticalBarBehavior.automatic.rawValue)
+								LNText("Disabled").tag(UIVerticalBarBehavior.disabled.rawValue)
+							} label: {
+								LNText("Popup Content Vertical Bar Behavior")
+							}
+							.pickerStyle(.menu)
+							
 							Picker(selection: $duoBarButtonItemAxisBehavior) {
 								LNText("Automatic").tag(UIBarButtonItem.AxisBehavior.automatic.rawValue)
 								LNText("Horizontal Only").tag(UIBarButtonItem.AxisBehavior.horizontalOnly.rawValue)
@@ -1281,7 +1290,7 @@ class SettingsViewController: UIHostingController<SettingsView> {
 			
 			UserDefaults.settings.removeObject(forKey: .debugScaling)
 			
-			let settingsToRemove: [PopupSetting] = [.barStyle, .interactionStyle, .closeButtonStyle, .closeButtonPositioning, .progressViewStyle, .enableCustomizations, .disableScrollEdgeAppearance, .touchVisualizerEnabled, .customBarEverywhereEnabled, .contextMenuEnabled, .barHideContentView, .barHideShadow, .barEnableLayoutDebug, .barEnableButtonLayoutDebug, .barEnableTitleLayoutDebug, .enableSlowTransitionsDebug, .invertDemoSceneColors, .longerLoremIpsumTitles, .disableDemoSceneColors, .enableFunkyInheritedFont, .marqueeEnabled, .enableCustomLabels, .useScrollingPopupContent, .limitFloatingWidth, .tabBarHasSidebar, .transitionType, .extendBar, .hidesBottomBarWhenPushed, .hapticFeedbackEnabled, .marqueeCoordinationEnabled, .shineEnabled, .minimizationEnabled, .disableSearchTab, .enableProminentSearchTab, .adjustsTabBarLayout, .enableOpenOverSplitView, .enableAvoidPrimaryColumn, .enableIndirectPointerInteraction, .duoVerticalBarBehavior, .duoBarButtonItemAxisBehavior, .duoEmbedContentInArrangementView]
+			let settingsToRemove: [PopupSetting] = [.barStyle, .interactionStyle, .closeButtonStyle, .closeButtonPositioning, .progressViewStyle, .enableCustomizations, .disableScrollEdgeAppearance, .touchVisualizerEnabled, .customBarEverywhereEnabled, .contextMenuEnabled, .barHideContentView, .barHideShadow, .barEnableLayoutDebug, .barEnableButtonLayoutDebug, .barEnableTitleLayoutDebug, .enableSlowTransitionsDebug, .invertDemoSceneColors, .longerLoremIpsumTitles, .disableDemoSceneColors, .enableFunkyInheritedFont, .marqueeEnabled, .enableCustomLabels, .useScrollingPopupContent, .limitFloatingWidth, .tabBarHasSidebar, .transitionType, .extendBar, .hidesBottomBarWhenPushed, .hapticFeedbackEnabled, .marqueeCoordinationEnabled, .shineEnabled, .minimizationEnabled, .disableSearchTab, .enableProminentSearchTab, .adjustsTabBarLayout, .enableOpenOverSplitView, .enableAvoidPrimaryColumn, .enableIndirectPointerInteraction, .duoVerticalBarBehavior, .duoPopupContentVerticalBarBehavior, .duoBarButtonItemAxisBehavior, .duoEmbedContentInArrangementView]
 			for key in settingsToRemove {
 				UserDefaults.settings.removeObject(forKey: key)
 			}
