@@ -149,6 +149,54 @@ fileprivate func LNTextCollector<Content>(_ container: inout [String], content: 
 }
 
 @MainActor
+fileprivate struct LNSettingsIcon: View {
+	let systemImage: String
+	let color: Color
+	
+	var body: some View {
+		let size = 29.0
+		RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+			.fill(color.gradient)
+			.frame(width: size, height: size)
+			.overlay {
+				Image(systemName: systemImage)
+					.font(.system(size: 12.5, weight: .medium))
+					.foregroundStyle(.background)
+			}
+			.colorScheme(.light)
+	}
+}
+
+@MainActor
+fileprivate struct LNMenuPicker<SelectionValue: Hashable, Content: View>: View {
+	let title: String
+	let titleText: LNText
+	let selection: Binding<SelectionValue>
+	let content: Content
+	
+	init(_ title: String, selection: Binding<SelectionValue>, @ViewBuilder content: () -> Content) {
+		self.title = title
+		self.titleText = LNText(title)
+		self.selection = selection
+		self.content = content()
+	}
+	
+	var body: some View {
+		HStack {
+			titleText
+			Spacer()
+			Picker(selection: selection) {
+				content
+			} label: {
+				Text(LocalizedStringKey(title))
+			}
+			.pickerStyle(.menu)
+			.labelsHidden()
+			.fixedSize()
+		}
+	}
+}
+
 fileprivate struct LNToggle: View {
 	let isHidden: Bool
 	let title: LNText
@@ -200,6 +248,8 @@ fileprivate struct SearchAdaptingSection<Content, Header, Footer> {
 	let content: Content
 	let header: Header
 	let footer: Footer
+	
+	@Environment(\.isSearching) private var isSearching
 }
 
 fileprivate protocol PickerProtocol {}
@@ -230,9 +280,8 @@ extension SearchAdaptingSection: View where Content: View, Header: View, Footer:
 	@ViewBuilder var body: some View {
 		if searchString.isEmpty == false && (searchTerms.isEmpty || searchTerms.first(where: { $0.matches(searchString) }) == nil) {
 			EmptyView()
-		}
-		else {
-			if content is EmptyView == false && !isPicker && !searchString.isEmpty {
+		} else {
+			if content is EmptyView == false && !isPicker && isSearching {
 				content
 			} else {
 				Section {
@@ -455,14 +504,17 @@ struct SettingsForm : View {
 	@AppStorage(.duoBarButtonItemAxisBehavior, store: .settings) var duoBarButtonItemAxisBehavior: Int = 0
 	@AppStorage(.duoEmbedContentInArrangementView, store: .settings) var duoEmbedContentInArrangementView: Bool = false
 	
+	@Environment(\.presentationMode) var presentationMode
+	
 	@Environment(\.isSearching) private var isSearching
 	@Environment(\.dismissSearch) private var dismissSearch
-	let searchText: String
-	let isDefault: Bool
+	@Binding var searchText: String
 	
-	init(isDefault: Bool, searchText: String) {
-		self.isDefault = isDefault
-		self.searchText = isDefault ? "" : searchText
+	let onDismiss: (() -> ())?
+	
+	init(searchText: Binding<String>, onDismiss: (() -> ())?) {
+		_searchText = searchText
+		self.onDismiss = onDismiss
 	}
 	
 	struct TransitionType: Identifiable {
@@ -486,531 +538,97 @@ struct SettingsForm : View {
 		transitionTypes.map { $0.footerDescription }.joined(separator: "\n")
 	}
 	
-	@ViewBuilder var body: some View {
-		if isDefault == false && (isSearching == false || searchText.isEmpty) {
-			Color.black.opacity(isSearching ? 0.12 : 0.0).ignoresSafeArea()
-				.transition(.opacity)
-				.animation(.default, value: isSearching)
-				.onTapGesture {
-					dismissSearch()
+	@ViewBuilder
+	func deepSection<C: View>(_ titleKey: LocalizedStringKey, systemImage: String, color: Color, @ViewBuilder content: () -> C) -> some View {
+		let content = content()
+		if isSearching {
+			content
+		} else {
+			NavigationLink {
+				popupSettingsForm {
+					content
 				}
+				.navigationTitle(titleKey)
+				.searchable(text: $searchText, prompt: NSLocalizedString("Search", comment: ""))
+			} label: {
+				Label {
+					Text(titleKey)
+				} icon: {
+					LNSettingsIcon(systemImage: systemImage, color: color)
+				}
+			}
 		}
-		else {
-			Form {
-				SearchAdaptingSection(searchText) { _ in
-					Picker(selection: $barStyle) {
-						LNText("Default").tag(LNPopupBar.Style.default)
-						LNText("Floating Compact").tag(LNPopupBar.Style.floatingCompact)
-						LNText("Floating").tag(LNPopupBar.Style.floating)
-						if !LNPopupSettingsHasOS26Glass() {
-							LNText("Compact").tag(LNPopupBar.Style.compact)
-							LNText("Prominent").tag(LNPopupBar.Style.prominent)
-						}
-					}
-				} header: {
-					LNText("Bar Style")
-				}
-				
-				SearchAdaptingSection(searchText) { _ in
-					Picker(selection: $interactionStyle) {
-						LNText("Automatic").tag(UIViewController.__PopupInteractionStyle.automatic)
-					}
-				} header: {
-					LNText("Interaction Style")
-				} footer: {
-					LNText("Automatic interaction style, managed by the system.")
-				}
-				
-				SearchAdaptingSection(searchText) { _ in
-					Picker(selection: $interactionStyle) {
-						LNText("Default").tag(UIViewController.__PopupInteractionStyle.default)
-						LNText("Snap").tag(UIViewController.__PopupInteractionStyle.snap)
-						LNText("Drag").tag(UIViewController.__PopupInteractionStyle.drag)
-						LNText("Scroll").tag(UIViewController.__PopupInteractionStyle.scroll)
-						LNText("None").tag(UIViewController.__PopupInteractionStyle.none)
-					}
-				} footer: {
-					LNText("Traditional interaction styles.")
-				}
-				
-				SearchAdaptingPickerGroup(searchText, selection: $blurEffectStyle) {
-					PickerGroupContent {
-						LNText("Default").tag(UIBlurEffect.Style.default)
-					} footer: {
-						LNText("Uses the default visual effect chosen by the system.")
-					}
-					if LNPopupSettingsHasOS26Glass() {
-						PickerGroupContent {
-							LNText("Glass").tag(UIBlurEffect.Style.glass)
-							LNText("Clear Glass").tag(UIBlurEffect.Style.clearGlass)
-						} footer: {
-							LNText("Glass styles. Available in iOS 26 and later.")
-						}
-					}
-					PickerGroupContent {
-						LNText("Ultra Thin Material").tag(UIBlurEffect.Style.systemUltraThinMaterial)
-						LNText("Thin Material").tag(UIBlurEffect.Style.systemThinMaterial)
-						LNText("Material").tag(UIBlurEffect.Style.systemMaterial)
-						LNText("Thick Material").tag(UIBlurEffect.Style.systemThickMaterial)
-						LNText("Chrome Material").tag(UIBlurEffect.Style.systemChromeMaterial)
-					} footer: {
-						LNText("Blur material styles which automatically adapt to the user interface style. Available in iOS 13 and later.")
-					}
-					PickerGroupContent {
-						LNText("Regular").tag(UIBlurEffect.Style.regular)
-						LNText("Prominent").tag(UIBlurEffect.Style.prominent)
-					} footer: {
-						LNText("Blur styles which automatically show one of the traditional blur styles, depending on the user interface style. Available in iOS 10 and later.")
-					}
-					PickerGroupContent {
-						LNText("Extra Light").tag(UIBlurEffect.Style.extraLight)
-						LNText("Light").tag(UIBlurEffect.Style.light)
-						LNText("Dark").tag(UIBlurEffect.Style.dark)
-					} footer: {
-						LNText("Traditional blur styles. Available in iOS 8 and later.")
-					}
-				} header: {
-					LNText("Background Visual Effect")
-				}
-
-				SearchAdaptingPickerGroup(searchText, selection: $closeButtonStyle) {
-					PickerGroupContent {
-						LNText("Default").tag(LNPopupCloseButton.Style.default)
-					} footer: {
-						LNText("Uses the default popup close button style chosen by the system.")
-					}
-					if #available(iOS 26.0, *) {
-						PickerGroupContent {
-							LNText("Glass").tag(LNPopupCloseButton.Style.glass)
-							LNText("Clear Glass").tag(LNPopupCloseButton.Style.clearGlass)
-							LNText("Prominent Glass").tag(LNPopupCloseButton.Style.prominentGlass)
-							LNText("Prominent Clear Glass").tag(LNPopupCloseButton.Style.prominentClearGlass)
-							LNText("Shiny Glass").tag(LNPopupCloseButton.Style.shinyGlass)
-						} footer: {
-							Text("Glass popup close buttons. Available in iOS 26 and later.")
-						}
-					}
-					PickerGroupContent {
-						LNText("Grabber").tag(LNPopupCloseButton.Style.grabber)
-						LNText("Chevron").tag(LNPopupCloseButton.Style.chevron)
-						if !LNPopupSettingsHasOS26Glass() {
-							LNText("Round").tag(LNPopupCloseButton.Style.round)
-						}
-					} footer: {
-						Text("Standard popup close buttons.")
-					}
-					
-					PickerGroupContent {
-						LNText("None").tag(LNPopupCloseButton.Style.none)
-					} footer: {
-						Text("No popup close button.")
-					}
-					
-					if LNPopupSettingsHasOS26Glass() {
-						PickerGroupContent {
-							LNText("Round").tag(LNPopupCloseButton.Style.round)
-						} footer: {
-							Text("Deprecated popup close buttons.")
-						}
-					}
-				} header: {
-					LNText("Close Button Style")
-				}
-				
-				SearchAdaptingSection(searchText) { _ in
-					Picker(selection: $closeButtonPositioning) {
-						LNText("Default").tag(LNPopupCloseButton.Positioning.default)
-						LNText("Leading").tag(LNPopupCloseButton.Positioning.leading)
-						LNText("Center").tag(LNPopupCloseButton.Positioning.center)
-						LNText("Trailing").tag(LNPopupCloseButton.Positioning.trailing)
-					}
-				} header: {
-					LNText("Close Button Positioning")
-				}
-				
-				SearchAdaptingSection(searchText) { _ in
-					Picker(selection: $progressViewStyle) {
-						LNText("Default").tag(LNPopupBar.ProgressViewStyle.default)
-						LNText("Top").tag(LNPopupBar.ProgressViewStyle.top)
-						LNText("Bottom").tag(LNPopupBar.ProgressViewStyle.bottom)
-						LNText("None").tag(LNPopupBar.ProgressViewStyle.none)
-					}
-				} header: {
-					LNText("Progress View Style")
-				}
-				
-				if LNPopupSettingsHasOS26Glass() {
-					SearchAdaptingSection(searchText) { searchText in
-						LNToggle("Bar Shine", isOn: $shineEnabled, searchString: searchText)
-					} header: {
-						LNText("Shine")
-					} footer: {
-						LNText("Enables popup bar shine in standard demo scenes.")
-					}
-				}
-				
-				SearchAdaptingSection(searchText) { searchText in
-					LNToggle("Title & Subtitle Label Marquee", isOn: $marqueeEnabled, searchString: searchText)
-					if marqueeEnabled {
-						LNToggle("Coordinate Marquee Labels", isOn: $marqueeCoordinationEnabled, searchString: searchText)
-					}
-				} header: {
-					LNText("Marquee")
-				}
-				
-				if !isLNPopupUIExample {
-					SearchAdaptingSection(searchText) { searchText in
-						LNToggle("Longer Lorem Ipsum Titles", isOn: $longerLoremIpsumTitles, searchString: searchText)
-					} footer: {
-						LNText("Sets popup bar titles to longer lorem ipsum strings in standard demo scenes.")
-					}
-				}
-				
-				SearchAdaptingSection(searchText) { searchText in
-					LNToggle("Allow Indirect Pointer Interaction", isOn: $enableIndirectPointerInteraction, searchString: searchText)
-				} footer: {
-					LNText("Enables indirect pointer (mouse) interactions.")
-				}
-				
-				if !isLNPopupUIExample {
-					SearchAdaptingSection(searchText) { searchText in
-						LNToggle("Open Over Split View Controller", isOn: $enableOpenOverSplitView, searchString: searchText)
-						LNToggle("Popup Bar Avoids Primary Column", isOn: $enableAvoidPrimaryColumn, searchString: searchText)
-					} header: {
-						LNText("Split View Controllers")
-					} footer: {
-						LNText("Control how the popup bar and popup content display in split view controllers.")
-					}
-				}
-				
-				SearchAdaptingSection(searchText) { searchText in
-					LNToggle("Popup Interaction Haptic Feedback", isOn: $hapticFeedback, searchString: searchText)
-				} header: {
-					LNText("Haptic Feedback")
-				} footer: {
-					LNText("Enables haptic feedback when the user interacts with the popup.")
-				}
-				
-				SearchAdaptingSection(searchText) { searchText in
-					Picker(selection: $transitionType) {
-						ForEach(transitionTypes) { type in
-							LNText(type.title).tag(type.id)
-						}
-						Divider()
-						LNText("None").tag(999)
+	}
+	
+	@ViewBuilder
+	func popupSettingsForm<C: View>(isRoot: Bool = false, @ViewBuilder _ content: () -> C) -> some View {
+		Form {
+			content()
+		}
+		.scrollDismissesKeyboard(.immediately)
+#if targetEnvironment(macCatalyst)
+		.toggleStyle(.switch)
+		.controlSize(.mini)
+#else
+		.background {
+			Color(.systemGroupedBackground).edgesIgnoringSafeArea(.all)
+		}
+#endif
+		.pickerStyle(.inline)
+		.toolbar {
+			if isLNPopupUIExample || isRoot == false {
+				ToolbarItem(id: "reset", placement: .topBarLeading) {
+					Button {
+						SettingsViewController.reset()
 					} label: {
-						LNText("Image Transition")
-					}
-					.pickerStyle(.menu)
-					.tint(.secondary)
-				} header: {
-					LNText("Settings")
-				} footer: {
-					LNText("Enables or disables popup image open and close transitions in standard demo scenes.\n\(transitionTypeFooterDescription())")
-				}
-				
-				if !LNPopupSettingsHasOS26Glass() {
-					SearchAdaptingSection(searchText) { searchText in
-						LNToggle("Extend Bar Under Safe Area", isOn: $extendBar, searchString: searchText)
-					} footer: {
-						if isLNPopupUIExample {
-							LNText("Calls the `popupBarShouldExtendPopupBarUnderSafeArea()` modifier with a value of `true` in standard demo scenes.")
-						} else {
-							LNText("Sets the `shouldExtendPopupBarUnderSafeArea` property to `true` in standard demo scenes.")
-						}
-					}
-				}
-				
-				if LNPopupSettingsHasOS26Glass() {
-					SearchAdaptingSection(searchText) { searchText in
-						LNToggle("Inherit Bottom Bar Metrics", isOn: $minimizationEnabled, searchString: searchText)
-					} footer: {
-						if isLNPopupUIExample {
-							LNText("Enables inheriting bottom docking bar metrics for the popup bar, including minimization into tab bars.")
-						} else {
-							LNText("Enables inheriting bottom docking view metrics for the popup bar, including minimization into tab bars.")
-						}
-					}
-					
-					if #available(iOS 27.0, *), !isLNPopupUIExample {
-						SearchAdaptingSection(searchText) { searchText in
-							LNToggle("Tab Bars Adjust Layout", isOn: $adjustsTabBarLayout, searchString: searchText)
-						} footer: {
-							LNText("Enables tab bar layout adjustment when a popup bar is presented.")
-						}
-					}
-				}
-				
-				if UIDevice.current.userInterfaceIdiom == .pad {
-					SearchAdaptingSection(searchText) { searchText in
-						LNToggle("Limit Width of Floating Bar", isOn: $limitFloatingWidth, searchString: searchText)
-					} footer: {
-						LNText("Limits the width of a floating popup bar to a system-determined value in standard demo scenes.")
-					}
-				}
-				
-				if #available(iOS 18.0, *), UIDevice.current.userInterfaceIdiom == .pad {
-					SearchAdaptingSection(searchText) { searchText in
-						LNToggle("Tab \(isLNPopupUIExample ? "Views" : "Bar Controllers") Have Sidebars", isOn: $tabBarHasSidebar, searchString: searchText)
-					} footer: {
-						LNText("Add support for sidebar to standard tab \(isLNPopupUIExample ? "view" : "bar controller") scenes.")
-					}
-				}
-				
-				if LNPopupSettingsHasOS26Glass() {
-					SearchAdaptingSection(searchText) { searchText in
-						LNToggle("Disable Search Tabs", isOn: $disableSearchTab, searchString: searchText)
-					} footer: {
-						LNText("Disables search tabs in Music scenes.")
-					}
-				}
-				
-				if #available(iOS 27.0, *) {
-					SearchAdaptingSection(searchText) { searchText in
-						LNToggle("Prominent Search Tabs", isOn: $enableProminentSearchTab, searchString: searchText)
-					} footer: {
-						LNText("Enables prominent search tabs in standard scenes on iOS 27.0 and above.")
-					}
-				}
-				
-				SearchAdaptingSection(searchText) { searchText in
-					LNToggle("Hides Bottom Bar When Pushed", isOn: $hideBottomBar, searchString: searchText)
-				} footer: {
-					if isLNPopupUIExample == false {
-						LNText("Sets the `hidesBottomBarWhenPushed` property of pushed controllers in standard demo scenes.")
-					} else {
-						LNText("Hides the bottom bar when pushing in a NavigationStack in standard demo scenes.")
-					}
-				}
-				
-				if isLNPopupUIExample == false && !LNPopupSettingsHasOS26Glass() {
-					SearchAdaptingSection(searchText) { searchText in
-						LNToggle("Disable Scroll Edge Appearance", isOn: $disableScrollEdgeAppearance, searchString: searchText)
-					} footer: {
-						LNText("Disables the scroll edge appearance for system bars in standard demo scenes.")
-					}
-				}
-				
-				SearchAdaptingSection(searchText) { searchText in
-					LNToggle("Context Menu Interactions", isOn: $contextMenu, searchString: searchText)
-				} footer: {
-					LNText("Enables popup bar context menu interaction in standard demo scenes.")
-				}
-				
-				SearchAdaptingSection(searchText) { searchText in
-					LNToggle("Customizations", isOn: $enableCustomizations, searchString: searchText)
-				} footer: {
-					LNText("Enables popup bar customizations in standard demo scenes.")
-				}
-				
-				if isLNPopupUIExample {
-					SearchAdaptingSection(searchText) { searchText in
-						LNToggle("SwiftUI Titles", isOn: $enableCustomLabels, searchString: searchText)
-					} footer: {
-						LNText("Enables the use of custom SwiftUI titles in standard demo scenes.")
-					}
-				}
-				
-				SearchAdaptingSection(searchText) { searchText in
-					LNToggle("Custom Popup Bar", isOn: $customPopupBar, searchString: searchText)
-				} footer: {
-					LNText("Enables a custom popup bar in standard demo scenes.")
-				}
-				
-				if !isLNPopupUIExample {
-					SearchAdaptingSection(searchText) { searchText in
-						Picker(selection: $useScrollingPopupContent) {
-							LNText("Default").tag(0)
-							
-							LNText("Vertical Scroll").tag(10)
-							LNText("Horizontal Scroll").tag(11)
-							
-							LNText("Paged (V) Scroll").tag(20)
-							LNText("Paged (H) Scroll").tag(21)
-							LNText("Paged (V + H) Scroll").tag(22)
-							LNText("Paged (H + V) Scroll").tag(23)
-							
-							Divider()
-							
-							LNText("Map View").tag(100)
-							
-							Divider()
-							
-							LNText("Navigation Controller").tag(-10)
-							LNText("Tab Bar Controller").tag(-11)
-							
-							Divider()
-							
-							LNText("Settings").tag(200)
-						} label: {
-							LNText("Popup Content")
-						}
-						.pickerStyle(.menu)
-						.tint(.secondary)
-					} footer: {
-						switch useScrollingPopupContent {
-						case 10:
-							LNText("Uses vertical scrolling popup content in standard demo scenes.")
-						case 11:
-							LNText("Uses horizontal scrolling popup content in standard demo scenes.")
-							
-						case 20, 21, 22, 23:
-							LNText("Uses paged scrolling popup content in standard demo scenes.")
-							
-						case 100:
-							LNText("Uses map view popup content in standard demo scenes.")
-							
-						case 200:
-							LNText("Uses settings scrolling popup content in standard demo scenes.")
-							
-						default:
-							LNText("Uses standard popup content in standard demo scenes.")
-						}
-					}
-				}
-				
-				if !isLNPopupUIExample {
-					SearchAdaptingSection(searchText) { searchText in
-						LNToggle("Invert Demo Scene Colors", isOn: $invertDemoSceneColors, searchString: searchText)
-					} footer: {
-						LNText("Inverts random background colors in standard demo scenes.")
-					}
-				}
-				
-				SearchAdaptingSection(searchText) { searchText in
-					LNToggle("Disable Demo Scene Colors", isOn: $disableDemoSceneColors, searchString: searchText)
-				} footer: {
-					LNText("Disables random background colors in standard demo scenes.")
-				}
-				
-				if isLNPopupUIExample {
-					SearchAdaptingSection(searchText) { searchText in
-						LNToggle("Use Funky Inherited Font", isOn: $enableFunkyInheritedFont, searchString: searchText)
-					} footer: {
-						LNText("Enables an environment font that is inherited by the popup bar.")
-					}
-				}
-
-#if !targetEnvironment(macCatalyst)
-#if canImport(UIKit, _version: 9127.0.85)
-				if #available(iOS 27.1, *) {
-					SearchAdaptingSection(searchText) { searchText in
-						Group {
-							Picker(selection: $duoVerticalBarBehavior) {
-								LNText("Automatic").tag(UIVerticalBarBehavior.automatic.rawValue)
-								LNText("Disabled").tag(UIVerticalBarBehavior.disabled.rawValue)
-							} label: {
-								LNText("Vertical Bar Behavior")
-							}
-							.pickerStyle(.menu)
-							
-							Picker(selection: $duoPopupContentVerticalBarBehavior) {
-								LNText("Automatic").tag(UIVerticalBarBehavior.automatic.rawValue)
-								LNText("Disabled").tag(UIVerticalBarBehavior.disabled.rawValue)
-							} label: {
-								LNText("Popup Content Vertical Bar Behavior")
-							}
-							.pickerStyle(.menu)
-							
-							Picker(selection: $duoBarButtonItemAxisBehavior) {
-								LNText("Automatic").tag(UIBarButtonItem.AxisBehavior.automatic.rawValue)
-								LNText("Horizontal Only").tag(UIBarButtonItem.AxisBehavior.horizontalOnly.rawValue)
-								LNText("Vertical Preferred").tag(UIBarButtonItem.AxisBehavior.verticalPreferred.rawValue)
-							} label: {
-								LNText("Bar Button Item Axis Behavior")
-							}
-							.pickerStyle(.menu)
-						}.tint(.secondary)
-						
-						LNToggle("Embed Popup Content In Arrangement View", isOn: $duoEmbedContentInArrangementView, searchString: searchText)
-					} header: {
-						LNText("iPhone Duo")
-					} footer: {
-						LNText("Controls settings unique to iPhone Duo in standard demo scenes.")
-					}
-				}
-#endif
-#endif
-				
-				SearchAdaptingSection(searchText) { searchText in
-					LNToggle("Layout Debug", isOn: $layoutDebug, searchString: searchText)
-					LNToggle("Button Layout Debug", isOn: $buttonLayoutDebug, searchString: searchText)
-					LNToggle("Title Layout Debug", isOn: $titleLayoutDebug, searchString: searchText)
-					LNToggle("Hide Content View", isOn: $hidePopupBarContentView, searchString: searchText)
-					LNToggle("Hide Floating Shadow", isOn: $hidePopupBarShadow, searchString: searchText)
-					LNToggle("Slow Bar & Popup Transitions", isOn: $enableSlowTransitionsDebug, searchString: searchText)
-					LNToggle("Use Right-to-Left\nPseudolanguage With\nRight-to-Left Strings", isOn: $forceRTL, searchString: searchText) {
-						SettingsViewController.toggleRTL { accepted in
-							guard accepted else {
-								return
-							}
-							
-							forceRTL.toggle()
-						}
+						Label(NSLocalizedString("Reset", comment: ""), systemImage: "arrow.counterclockwise")
+							.labelStyle(.toolbar)
 					}
 #if targetEnvironment(macCatalyst)
-					.padding(.vertical, 6)
+					.buttonStyle(.plain)
 #endif
-					
-#if !targetEnvironment(macCatalyst)
-					if isDefault || "Scaling".matches(searchText) {
-						NavigationLink {
-							Form {
-								Section {
-									Picker(selection: $debugScaling) {
-										LNText("Default").tag(0.0)
-									}
-								} footer: {
-									LNText("Uses the default scaling according to screen size and “Display Zoom” setting.")
-								}
-								
-								Section {
-									Picker(selection: $debugScaling) {
-										LNText("320").tag(320.0)
-									}
-								} footer: {
-									LNText("Classic phones as well as “Larger Text” non-Max & non-Plus phones.")
-								}
-								
-								Section {
-									Picker(selection: $debugScaling) {
-										LNText("375").tag(375.0)
-										LNText("390").tag(390.0)
-										LNText("393").tag(393.0)
-									}
-								} footer: {
-									LNText("Non-Max & non-Plus phones as well as “Larger Text” Max & Plus phones.")
-								}
-								
-								Section {
-									Picker(selection: $debugScaling) {
-										LNText("414").tag(414.0)
-										LNText("428").tag(428.0)
-										LNText("430").tag(430.0)
-									}
-								} footer: {
-									LNText("Max & Plus phones.")
-								}
-							}.pickerStyle(.inline).navigationTitle(NSLocalizedString("Scaling", comment: ""))
-						} label: {
-							HStack {
-								LNText("Scaling")
-								Spacer()
-								LNText(debugScaling == 0 ? "Default" : "\(String(format: "%.0f", debugScaling))").foregroundColor(.secondary)
-							}
+				}
+				ToolbarItem(id: "done", placement: .confirmationAction) {
+					Button {
+						if let onDismiss {
+							onDismiss()
+						} else {
+							self.presentationMode.wrappedValue.dismiss()
 						}
+					} label: {
+						Label(NSLocalizedString("Done", comment: ""), systemImage: "checkmark")
+							.labelStyle(.toolbarDone)
 					}
+#if targetEnvironment(macCatalyst)
+					.buttonStyle(.plain)
 #endif
-				} header: {
-					LNText("Popup Bar Debug")
+				}
+			}
+		}
+#if targetEnvironment(macCatalyst)
+		.contentMargins(.bottom, 12.0, for: .scrollIndicators)
+#endif
+		.animation(.default, value: marqueeEnabled)
+	}
+	
+	var body: some View {
+		var searchTerms = [String]()
+		let form = LNTextCollector(&searchTerms) {
+			popupSettingsForm(isRoot: true) {
+				deepSection("Popup Bars & Content", systemImage: "rectangle.bottomthird.inset.filled", color: .pink) {
+					popupSettings()
 				}
 				
-				SearchAdaptingSection(searchText) { searchText in
-					LNToggle("Touch Visualizer", isOn: $touchVisualizer, searchString: searchText)
-				} header: {
-					LNText("Demonstration")
-				} footer: {
-					LNText("Enables visualization of touches within the app, for demo purposes.")
+				deepSection("Demo Scenes", systemImage: "play.rectangle.on.rectangle.fill", color: .green) {
+					demoSceneSettings()
+				}
+				
+				deepSection("Debug", systemImage: "ladybug.fill", color: .gray) {
+					debugSettings()
+				}
+				
+				deepSection("Presentation & Demonstration", systemImage: "rectangle.inset.filled.and.person.filled", color: .blue) {
+					presentationSettings()
 				}
 				
 				SearchAdaptingSection(searchText) { _ in
@@ -1019,16 +637,537 @@ struct SettingsForm : View {
 					LNText("\(Bundle.main.infoDictionary!["CFBundleDisplayName"] as! String) Version \(Bundle.main.infoDictionary!["CFBundleShortVersionString"] as! String)")
 				}
 			}
-#if targetEnvironment(macCatalyst)
-			.toggleStyle(.switch)
-			.controlSize(.mini)
-#else
-			.background {
-				if isDefault == false {
-					Color(.systemGroupedBackground).edgesIgnoringSafeArea(.all)
+		}
+		let hasResults = searchText.isEmpty || searchTerms.contains { $0.matches(searchText) }
+		
+		return form.overlay {
+			if hasResults == false {
+				ZStack {
+					Color(.systemGroupedBackground)
+						.ignoresSafeArea()
+					if #available(iOS 17, *) {
+						ContentUnavailableView.search(text: searchText)
+					}
 				}
 			}
+		}
+	}
+	
+	@ViewBuilder
+	func popupSettings() -> some View {
+		SearchAdaptingSection(searchText) { _ in
+			Picker(selection: $barStyle) {
+				LNText("Default").tag(LNPopupBar.Style.default)
+				LNText("Floating Compact").tag(LNPopupBar.Style.floatingCompact)
+				LNText("Floating").tag(LNPopupBar.Style.floating)
+				if !LNPopupSettingsHasOS26Glass() {
+					LNText("Compact").tag(LNPopupBar.Style.compact)
+					LNText("Prominent").tag(LNPopupBar.Style.prominent)
+				}
+			}
+		} header: {
+			LNText("Bar Style")
+		}
+		
+		SearchAdaptingSection(searchText) { _ in
+			Picker(selection: $interactionStyle) {
+				LNText("Automatic").tag(UIViewController.__PopupInteractionStyle.automatic)
+			}
+		} header: {
+			LNText("Interaction Style")
+		} footer: {
+			LNText("Automatic interaction style, managed by the system.")
+		}
+		
+		SearchAdaptingSection(searchText) { _ in
+			Picker(selection: $interactionStyle) {
+				LNText("Default").tag(UIViewController.__PopupInteractionStyle.default)
+				LNText("Snap").tag(UIViewController.__PopupInteractionStyle.snap)
+				LNText("Drag").tag(UIViewController.__PopupInteractionStyle.drag)
+				LNText("Scroll").tag(UIViewController.__PopupInteractionStyle.scroll)
+				LNText("None").tag(UIViewController.__PopupInteractionStyle.none)
+			}
+		} footer: {
+			LNText("Traditional interaction styles.")
+		}
+		
+		SearchAdaptingPickerGroup(searchText, selection: $blurEffectStyle) {
+			PickerGroupContent {
+				LNText("Default").tag(UIBlurEffect.Style.default)
+			} footer: {
+				LNText("Uses the default visual effect chosen by the system.")
+			}
+			if LNPopupSettingsHasOS26Glass() {
+				PickerGroupContent {
+					LNText("Glass").tag(UIBlurEffect.Style.glass)
+					LNText("Clear Glass").tag(UIBlurEffect.Style.clearGlass)
+				} footer: {
+					LNText("Glass styles. Available in iOS 26 and later.")
+				}
+			}
+			PickerGroupContent {
+				LNText("Ultra Thin Material").tag(UIBlurEffect.Style.systemUltraThinMaterial)
+				LNText("Thin Material").tag(UIBlurEffect.Style.systemThinMaterial)
+				LNText("Material").tag(UIBlurEffect.Style.systemMaterial)
+				LNText("Thick Material").tag(UIBlurEffect.Style.systemThickMaterial)
+				LNText("Chrome Material").tag(UIBlurEffect.Style.systemChromeMaterial)
+			} footer: {
+				LNText("Blur material styles which automatically adapt to the user interface style. Available in iOS 13 and later.")
+			}
+			PickerGroupContent {
+				LNText("Regular").tag(UIBlurEffect.Style.regular)
+				LNText("Prominent").tag(UIBlurEffect.Style.prominent)
+			} footer: {
+				LNText("Blur styles which automatically show one of the traditional blur styles, depending on the user interface style. Available in iOS 10 and later.")
+			}
+			PickerGroupContent {
+				LNText("Extra Light").tag(UIBlurEffect.Style.extraLight)
+				LNText("Light").tag(UIBlurEffect.Style.light)
+				LNText("Dark").tag(UIBlurEffect.Style.dark)
+			} footer: {
+				LNText("Traditional blur styles. Available in iOS 8 and later.")
+			}
+		} header: {
+			LNText("Background Visual Effect")
+		}
+		
+		SearchAdaptingPickerGroup(searchText, selection: $closeButtonStyle) {
+			PickerGroupContent {
+				LNText("Default").tag(LNPopupCloseButton.Style.default)
+			} footer: {
+				LNText("Uses the default popup close button style chosen by the system.")
+			}
+			if #available(iOS 26.0, *) {
+				PickerGroupContent {
+					LNText("Glass").tag(LNPopupCloseButton.Style.glass)
+					LNText("Clear Glass").tag(LNPopupCloseButton.Style.clearGlass)
+					LNText("Prominent Glass").tag(LNPopupCloseButton.Style.prominentGlass)
+					LNText("Prominent Clear Glass").tag(LNPopupCloseButton.Style.prominentClearGlass)
+					LNText("Shiny Glass").tag(LNPopupCloseButton.Style.shinyGlass)
+				} footer: {
+					Text("Glass popup close buttons. Available in iOS 26 and later.")
+				}
+			}
+			PickerGroupContent {
+				LNText("Grabber").tag(LNPopupCloseButton.Style.grabber)
+				LNText("Chevron").tag(LNPopupCloseButton.Style.chevron)
+				if !LNPopupSettingsHasOS26Glass() {
+					LNText("Round").tag(LNPopupCloseButton.Style.round)
+				}
+			} footer: {
+				Text("Standard popup close buttons.")
+			}
+			
+			PickerGroupContent {
+				LNText("None").tag(LNPopupCloseButton.Style.none)
+			} footer: {
+				Text("No popup close button.")
+			}
+			
+			if LNPopupSettingsHasOS26Glass() {
+				PickerGroupContent {
+					LNText("Round").tag(LNPopupCloseButton.Style.round)
+				} footer: {
+					Text("Deprecated popup close buttons.")
+				}
+			}
+		} header: {
+			LNText("Close Button Style")
+		}
+		
+		SearchAdaptingSection(searchText) { _ in
+			Picker(selection: $closeButtonPositioning) {
+				LNText("Default").tag(LNPopupCloseButton.Positioning.default)
+				LNText("Leading").tag(LNPopupCloseButton.Positioning.leading)
+				LNText("Center").tag(LNPopupCloseButton.Positioning.center)
+				LNText("Trailing").tag(LNPopupCloseButton.Positioning.trailing)
+			}
+		} header: {
+			LNText("Close Button Positioning")
+		}
+		
+		SearchAdaptingSection(searchText) { _ in
+			Picker(selection: $progressViewStyle) {
+				LNText("Default").tag(LNPopupBar.ProgressViewStyle.default)
+				LNText("Top").tag(LNPopupBar.ProgressViewStyle.top)
+				LNText("Bottom").tag(LNPopupBar.ProgressViewStyle.bottom)
+				LNText("None").tag(LNPopupBar.ProgressViewStyle.none)
+			}
+		} header: {
+			LNText("Progress View Style")
+		}
+		
+		if LNPopupSettingsHasOS26Glass() {
+			SearchAdaptingSection(searchText) { searchText in
+				LNToggle("Bar Shine", isOn: $shineEnabled, searchString: searchText)
+			} header: {
+				LNText("Shine")
+			} footer: {
+				LNText("Enables popup bar shine in standard demo scenes.")
+			}
+		}
+		
+		SearchAdaptingSection(searchText) { searchText in
+			LNToggle("Title & Subtitle Label Marquee", isOn: $marqueeEnabled, searchString: searchText)
+			if marqueeEnabled {
+				LNToggle("Coordinate Marquee Labels", isOn: $marqueeCoordinationEnabled, searchString: searchText)
+			}
+		} header: {
+			LNText("Marquee")
+		}
+		
+		if !isLNPopupUIExample {
+			SearchAdaptingSection(searchText) { searchText in
+				LNToggle("Longer Lorem Ipsum Titles", isOn: $longerLoremIpsumTitles, searchString: searchText)
+			} footer: {
+				LNText("Sets popup bar titles to longer lorem ipsum strings in standard demo scenes.")
+			}
+		}
+		
+		SearchAdaptingSection(searchText) { searchText in
+			LNToggle("Allow Indirect Pointer Interaction", isOn: $enableIndirectPointerInteraction, searchString: searchText)
+		} footer: {
+			LNText("Enables indirect pointer (mouse) interactions.")
+		}
+		
+		if !isLNPopupUIExample {
+			SearchAdaptingSection(searchText) { searchText in
+				LNToggle("Open Over Split View Controller", isOn: $enableOpenOverSplitView, searchString: searchText)
+				LNToggle("Popup Bar Avoids Primary Column", isOn: $enableAvoidPrimaryColumn, searchString: searchText)
+			} header: {
+				LNText("Split View Controllers")
+			} footer: {
+				LNText("Control how the popup bar and popup content display in split view controllers.")
+			}
+		}
+		
+		SearchAdaptingSection(searchText) { searchText in
+			LNToggle("Popup Interaction Haptic Feedback", isOn: $hapticFeedback, searchString: searchText)
+		} header: {
+			LNText("Haptic Feedback")
+		} footer: {
+			LNText("Enables haptic feedback when the user interacts with the popup.")
+		}
+		
+		SearchAdaptingSection(searchText) { searchText in
+			Picker(selection: $transitionType) {
+				ForEach(transitionTypes) { type in
+					LNText(type.title).tag(type.id)
+				}
+				Divider()
+				LNText("None").tag(999)
+			} label: {
+				LNText("Image Transition")
+			}
+			.pickerStyle(.menu)
+			.tint(.secondary)
+		} header: {
+			LNText("Settings")
+		} footer: {
+			LNText("Enables or disables popup image open and close transitions in standard demo scenes.\n\(transitionTypeFooterDescription())")
+		}
+		
+		if !LNPopupSettingsHasOS26Glass() {
+			SearchAdaptingSection(searchText) { searchText in
+				LNToggle("Extend Bar Under Safe Area", isOn: $extendBar, searchString: searchText)
+			} footer: {
+				if isLNPopupUIExample {
+					LNText("Calls the `popupBarShouldExtendPopupBarUnderSafeArea()` modifier with a value of `true` in standard demo scenes.")
+				} else {
+					LNText("Sets the `shouldExtendPopupBarUnderSafeArea` property to `true` in standard demo scenes.")
+				}
+			}
+		}
+		
+		if LNPopupSettingsHasOS26Glass() {
+			SearchAdaptingSection(searchText) { searchText in
+				LNToggle("Inherit Bottom Bar Metrics", isOn: $minimizationEnabled, searchString: searchText)
+			} footer: {
+				if isLNPopupUIExample {
+					LNText("Enables inheriting bottom docking bar metrics for the popup bar, including minimization into tab bars.")
+				} else {
+					LNText("Enables inheriting bottom docking view metrics for the popup bar, including minimization into tab bars.")
+				}
+			}
+			
+			if #available(iOS 27.0, *), !isLNPopupUIExample {
+				SearchAdaptingSection(searchText) { searchText in
+					LNToggle("Tab Bars Adjust Layout", isOn: $adjustsTabBarLayout, searchString: searchText)
+				} footer: {
+					LNText("Enables tab bar layout adjustment when a popup bar is presented.")
+				}
+			}
+		}
+		
+		if UIDevice.current.userInterfaceIdiom == .pad {
+			SearchAdaptingSection(searchText) { searchText in
+				LNToggle("Limit Width of Floating Bar", isOn: $limitFloatingWidth, searchString: searchText)
+			} footer: {
+				LNText("Limits the width of a floating popup bar to a system-determined value in standard demo scenes.")
+			}
+		}
+		
+		SearchAdaptingSection(searchText) { searchText in
+			LNToggle("Context Menu Interactions", isOn: $contextMenu, searchString: searchText)
+		} footer: {
+			LNText("Enables popup bar context menu interaction in standard demo scenes.")
+		}
+		
+		SearchAdaptingSection(searchText) { searchText in
+			LNToggle("Customizations", isOn: $enableCustomizations, searchString: searchText)
+		} footer: {
+			LNText("Enables popup bar customizations in standard demo scenes.")
+		}
+		
+		if isLNPopupUIExample {
+			SearchAdaptingSection(searchText) { searchText in
+				LNToggle("SwiftUI Titles", isOn: $enableCustomLabels, searchString: searchText)
+			} footer: {
+				LNText("Enables the use of custom SwiftUI titles in standard demo scenes.")
+			}
+		}
+		
+		SearchAdaptingSection(searchText) { searchText in
+			LNToggle("Custom Popup Bar", isOn: $customPopupBar, searchString: searchText)
+		} footer: {
+			LNText("Enables a custom popup bar in standard demo scenes.")
+		}
+		
+		if !isLNPopupUIExample {
+			SearchAdaptingSection(searchText) { searchText in
+				Picker(selection: $useScrollingPopupContent) {
+					LNText("Default").tag(0)
+					
+					LNText("Vertical Scroll").tag(10)
+					LNText("Horizontal Scroll").tag(11)
+					
+					LNText("Paged (V) Scroll").tag(20)
+					LNText("Paged (H) Scroll").tag(21)
+					LNText("Paged (V + H) Scroll").tag(22)
+					LNText("Paged (H + V) Scroll").tag(23)
+					
+					Divider()
+					
+					LNText("Map View").tag(100)
+					
+					Divider()
+					
+					LNText("Navigation Controller").tag(-10)
+					LNText("Tab Bar Controller").tag(-11)
+					
+					Divider()
+					
+					LNText("Settings").tag(200)
+				} label: {
+					LNText("Popup Content")
+				}
+				.pickerStyle(.menu)
+				.tint(.secondary)
+			} footer: {
+				switch useScrollingPopupContent {
+				case 10:
+					LNText("Uses vertical scrolling popup content in standard demo scenes.")
+				case 11:
+					LNText("Uses horizontal scrolling popup content in standard demo scenes.")
+					
+				case 20, 21, 22, 23:
+					LNText("Uses paged scrolling popup content in standard demo scenes.")
+					
+				case 100:
+					LNText("Uses map view popup content in standard demo scenes.")
+					
+				case 200:
+					LNText("Uses settings scrolling popup content in standard demo scenes.")
+					
+				default:
+					LNText("Uses standard popup content in standard demo scenes.")
+				}
+			}
+		}
+	}
+	
+	@ViewBuilder
+	func demoSceneSettings() -> some View {
+		if #available(iOS 18.0, *), UIDevice.current.userInterfaceIdiom == .pad {
+			SearchAdaptingSection(searchText) { searchText in
+				LNToggle("Tab \(isLNPopupUIExample ? "Views" : "Bar Controllers") Have Sidebars", isOn: $tabBarHasSidebar, searchString: searchText)
+			} footer: {
+				LNText("Add support for sidebar to standard tab \(isLNPopupUIExample ? "view" : "bar controller") scenes.")
+			}
+		}
+		
+		if LNPopupSettingsHasOS26Glass() {
+			SearchAdaptingSection(searchText) { searchText in
+				LNToggle("Disable Search Tabs", isOn: $disableSearchTab, searchString: searchText)
+			} footer: {
+				LNText("Disables search tabs in Music scenes.")
+			}
+		}
+		
+		if #available(iOS 27.0, *) {
+			SearchAdaptingSection(searchText) { searchText in
+				LNToggle("Prominent Search Tabs", isOn: $enableProminentSearchTab, searchString: searchText)
+			} footer: {
+				LNText("Enables prominent search tabs in standard scenes on iOS 27.0 and above.")
+			}
+		}
+		
+		SearchAdaptingSection(searchText) { searchText in
+			LNToggle("Hides Bottom Bar When Pushed", isOn: $hideBottomBar, searchString: searchText)
+		} footer: {
+			if isLNPopupUIExample == false {
+				LNText("Sets the `hidesBottomBarWhenPushed` property of pushed controllers in standard demo scenes.")
+			} else {
+				LNText("Hides the bottom bar when pushing in a NavigationStack in standard demo scenes.")
+			}
+		}
+		
+		if isLNPopupUIExample == false && !LNPopupSettingsHasOS26Glass() {
+			SearchAdaptingSection(searchText) { searchText in
+				LNToggle("Disable Scroll Edge Appearance", isOn: $disableScrollEdgeAppearance, searchString: searchText)
+			} footer: {
+				LNText("Disables the scroll edge appearance for system bars in standard demo scenes.")
+			}
+		}
+		
+		if !isLNPopupUIExample {
+			SearchAdaptingSection(searchText) { searchText in
+				LNToggle("Invert Demo Scene Colors", isOn: $invertDemoSceneColors, searchString: searchText)
+			} footer: {
+				LNText("Inverts random background colors in standard demo scenes.")
+			}
+		}
+		
+		SearchAdaptingSection(searchText) { searchText in
+			LNToggle("Disable Demo Scene Colors", isOn: $disableDemoSceneColors, searchString: searchText)
+		} footer: {
+			LNText("Disables random background colors in standard demo scenes.")
+		}
+		
+		if isLNPopupUIExample {
+			SearchAdaptingSection(searchText) { searchText in
+				LNToggle("Use Funky Inherited Font", isOn: $enableFunkyInheritedFont, searchString: searchText)
+			} footer: {
+				LNText("Enables an environment font that is inherited by the popup bar.")
+			}
+		}
+		
+#if !targetEnvironment(macCatalyst)
+#if canImport(UIKit, _version: 9127.0.85)
+		if #available(iOS 27.1, *) {
+			SearchAdaptingSection(searchText) { searchText in
+				Group {
+					LNMenuPicker("Vertical Bar Behavior", selection: $duoVerticalBarBehavior) {
+						LNText("Automatic").tag(UIVerticalBarBehavior.automatic.rawValue)
+						LNText("Disabled").tag(UIVerticalBarBehavior.disabled.rawValue)
+					}
+					
+					LNMenuPicker("Popup Content Vertical Bar Behavior", selection: $duoPopupContentVerticalBarBehavior) {
+						LNText("Automatic").tag(UIVerticalBarBehavior.automatic.rawValue)
+						LNText("Disabled").tag(UIVerticalBarBehavior.disabled.rawValue)
+					}
+					
+					LNMenuPicker("Bar Button Item Axis Behavior", selection: $duoBarButtonItemAxisBehavior) {
+						LNText("Automatic").tag(UIBarButtonItem.AxisBehavior.automatic.rawValue)
+						LNText("Horizontal Only").tag(UIBarButtonItem.AxisBehavior.horizontalOnly.rawValue)
+						LNText("Vertical Preferred").tag(UIBarButtonItem.AxisBehavior.verticalPreferred.rawValue)
+					}
+				}.tint(.secondary)
+				
+				LNToggle("Embed Popup Content In Arrangement View", isOn: $duoEmbedContentInArrangementView, searchString: searchText)
+			} header: {
+				LNText("iPhone Duo")
+			} footer: {
+				LNText("Controls settings unique to iPhone Duo in standard demo scenes.")
+			}
+		}
 #endif
+#endif
+	}
+	
+	@ViewBuilder
+	func debugSettings() -> some View {
+		SearchAdaptingSection(searchText) { searchText in
+			LNToggle("Layout Debug", isOn: $layoutDebug, searchString: searchText)
+			LNToggle("Button Layout Debug", isOn: $buttonLayoutDebug, searchString: searchText)
+			LNToggle("Title Layout Debug", isOn: $titleLayoutDebug, searchString: searchText)
+			LNToggle("Hide Content View", isOn: $hidePopupBarContentView, searchString: searchText)
+			LNToggle("Hide Floating Shadow", isOn: $hidePopupBarShadow, searchString: searchText)
+			LNToggle("Slow Bar & Popup Transitions", isOn: $enableSlowTransitionsDebug, searchString: searchText)
+		} header: {
+			LNText("Popup Bar Debug")
+		}
+	}
+	
+	@ViewBuilder
+	func presentationSettings() -> some View {
+		LNToggle("Use Right-to-Left\nPseudolanguage With\nRight-to-Left Strings", isOn: $forceRTL, searchString: searchText) {
+			SettingsViewController.toggleRTL { accepted in
+				guard accepted else {
+					return
+				}
+				
+				forceRTL.toggle()
+			}
+		}
+#if targetEnvironment(macCatalyst)
+		.padding(.vertical, 6)
+#endif
+		
+#if !targetEnvironment(macCatalyst)
+		if "Scaling".matches(searchText) {
+			NavigationLink {
+				Form {
+					Section {
+						Picker(selection: $debugScaling) {
+							LNText("Default").tag(0.0)
+						}
+					} footer: {
+						LNText("Uses the default scaling according to screen size and “Display Zoom” setting.")
+					}
+					
+					Section {
+						Picker(selection: $debugScaling) {
+							LNText("320").tag(320.0)
+						}
+					} footer: {
+						LNText("Classic phones as well as “Larger Text” non-Max & non-Plus phones.")
+					}
+					
+					Section {
+						Picker(selection: $debugScaling) {
+							LNText("375").tag(375.0)
+							LNText("390").tag(390.0)
+							LNText("393").tag(393.0)
+						}
+					} footer: {
+						LNText("Non-Max & non-Plus phones as well as “Larger Text” Max & Plus phones.")
+					}
+					
+					Section {
+						Picker(selection: $debugScaling) {
+							LNText("414").tag(414.0)
+							LNText("428").tag(428.0)
+							LNText("430").tag(430.0)
+						}
+					} footer: {
+						LNText("Max & Plus phones.")
+					}
+				}.pickerStyle(.inline).navigationTitle(NSLocalizedString("Scaling", comment: ""))
+			} label: {
+				HStack {
+					LNText("Scaling")
+					Spacer()
+					LNText(debugScaling == 0 ? "Default" : "\(String(format: "%.0f", debugScaling))").foregroundColor(.secondary)
+				}
+			}
+		}
+#endif
+		
+		SearchAdaptingSection(searchText) { searchText in
+			LNToggle("Touch Visualizer", isOn: $touchVisualizer, searchString: searchText)
+		} footer: {
+			LNText("Enables visualization of touches within the app, for demo purposes.")
 		}
 	}
 }
@@ -1119,7 +1258,6 @@ struct SettingsView : View {
 	@AppStorage(.marqueeEnabled, store: .settings) var marqueeEnabled: Bool = false
 	
 	let onDismiss: (() -> ())?
-	@Environment(\.presentationMode) var presentationMode
 	
 	init(onDismiss: (() -> ())? = nil) {
 		self.onDismiss = onDismiss
@@ -1127,47 +1265,11 @@ struct SettingsView : View {
 	
 	@ViewBuilder var body: some View {
 		ZStack {
-			SettingsForm(isDefault: true, searchText: searchText)
-			SettingsForm(isDefault: false, searchText: searchText)
+			SettingsForm(searchText: $searchText, onDismiss: onDismiss)
 		}
 		.navigationTitle(NSLocalizedString("Settings", comment: ""))
-		.navigationBarTitleDisplayMode(.inline)
-		.toolbar {
-			if isLNPopupUIExample {
-				ToolbarItem(placement: .topBarLeading) {
-					Button {
-						SettingsViewController.reset()
-					} label: {
-						Label(NSLocalizedString("Reset", comment: ""), systemImage: "arrow.counterclockwise")
-							.labelStyle(.toolbar)
-					}
-#if targetEnvironment(macCatalyst)
-					.buttonStyle(.plain)
-#endif
-				}
-				ToolbarItem(placement: .confirmationAction) {
-					Button {
-						if let onDismiss {
-							onDismiss()
-						} else {
-							self.presentationMode.wrappedValue.dismiss()
-						}
-					} label: {
-						Label(NSLocalizedString("Done", comment: ""), systemImage: "checkmark")
-							.labelStyle(.toolbarDone)
-					}
-#if targetEnvironment(macCatalyst)
-					.buttonStyle(.plain)
-#endif
-				}
-			}
-		}
-#if targetEnvironment(macCatalyst)
-		.contentMargins(.bottom, 12.0, for: .scrollIndicators)
-#endif
-		.pickerStyle(.inline)
-		.animation(.default, value: marqueeEnabled)
 		.searchable(text: $searchText, prompt: NSLocalizedString("Search", comment: ""))
+		.navigationBarTitleDisplayMode(.inline)
 	}
 }
 
@@ -1205,10 +1307,16 @@ class SettingsViewController: UIHostingController<SettingsView> {
 			
 			self.presentingViewController?.dismiss(animated: true)
 		}
+		if #available(iOS 26.0, *) {
+			done.identifier = "done"
+		}
 		
 		let reset = UIBarButtonItem(title: "Reset", image: UIImage(systemName: "arrow.counterclockwise"))
 		reset.primaryAction = UIAction { _ in
 			SettingsViewController.reset()
+		}
+		if #available(iOS 26.0, *) {
+			reset.identifier = "reset"
 		}
 		
 		navigationItem.rightBarButtonItem = done
