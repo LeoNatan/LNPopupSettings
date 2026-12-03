@@ -161,7 +161,7 @@ fileprivate struct LNSettingsIcon: View {
 			.overlay {
 				Image(systemName: systemImage)
 					.font(.system(size: 12.5, weight: .medium))
-					.foregroundStyle(.background)
+					.foregroundStyle(.white)
 			}
 			.colorScheme(.light)
 	}
@@ -452,7 +452,8 @@ fileprivate struct SearchAdaptingPickerGroup<Header: View, SelectionValue: Hasha
 	}
 }
 
-struct SettingsForm : View {
+@MainActor
+struct PopupSettings: DynamicProperty {
 	@AppStorage(.barStyle, store: .settings) var barStyle: LNPopupBar.Style = .default
 	@AppStorage(.interactionStyle, store: .settings) var interactionStyle: UIViewController.__PopupInteractionStyle = .automatic
 	@AppStorage(.closeButtonStyle, store: .settings) var closeButtonStyle: LNPopupCloseButton.Style = .default
@@ -503,6 +504,60 @@ struct SettingsForm : View {
 	@AppStorage(.duoPopupContentVerticalBarBehavior, store: .settings) var duoPopupContentVerticalBarBehavior: Int = 0
 	@AppStorage(.duoBarButtonItemAxisBehavior, store: .settings) var duoBarButtonItemAxisBehavior: Int = 0
 	@AppStorage(.duoEmbedContentInArrangementView, store: .settings) var duoEmbedContentInArrangementView: Bool = false
+}
+
+enum SettingsPage: Hashable, CaseIterable, Identifiable {
+	case popupBars
+	case demoScenes
+	case debug
+	case presentation
+
+	var title: LocalizedStringKey {
+		switch self {
+		case .popupBars:
+			"Popup Bars & Content"
+		case .demoScenes:
+			"Demo Scenes"
+		case .debug:
+			"Debug"
+		case .presentation:
+			"Presentation & Demonstration"
+		}
+	}
+
+	var id: Self {
+		self
+	}
+
+	var systemImage: String {
+		switch self {
+		case .popupBars:
+			"rectangle.bottomthird.inset.filled"
+		case .demoScenes:
+			"iphone.app.switcher"
+		case .debug:
+			"hammer.fill"
+		case .presentation:
+			"hand.tap.fill"
+		}
+	}
+
+	var color: Color {
+		switch self {
+		case .popupBars:
+			.pink
+		case .demoScenes:
+			.green
+		case .debug:
+			.gray
+		case .presentation:
+			.blue
+		}
+	}
+}
+
+struct SettingsForm : View {
+	let settings = PopupSettings()
 	
 	@Environment(\.presentationMode) var presentationMode
 	
@@ -511,10 +566,14 @@ struct SettingsForm : View {
 	@Binding var searchText: String
 	
 	let onDismiss: (() -> ())?
+	let page: SettingsPage?
+	let isSplitViewDetail: Bool
 	
-	init(searchText: Binding<String>, onDismiss: (() -> ())?) {
+	init(searchText: Binding<String>, onDismiss: (() -> ())?, page: SettingsPage? = nil, isSplitViewDetail: Bool = false) {
 		_searchText = searchText
 		self.onDismiss = onDismiss
+		self.page = page
+		self.isSplitViewDetail = isSplitViewDetail
 	}
 	
 	struct TransitionType: Identifiable {
@@ -538,30 +597,122 @@ struct SettingsForm : View {
 		transitionTypes.map { $0.footerDescription }.joined(separator: "\n")
 	}
 	
-	@ViewBuilder
-	func deepSection<C: View>(_ titleKey: LocalizedStringKey, systemImage: String, color: Color, @ViewBuilder content: () -> C) -> some View {
-		let content = content()
-		if isSearching {
-			content
-		} else {
-			NavigationLink {
-				popupSettingsForm {
-					content
-				}
-				.navigationTitle(titleKey)
-				.searchable(text: $searchText, prompt: NSLocalizedString("Search", comment: ""))
-			} label: {
-				Label {
-					Text(titleKey)
-				} icon: {
-					LNSettingsIcon(systemImage: systemImage, color: color)
-				}
-			}
+	var versionString: String {
+		"\(Bundle.main.infoDictionary!["CFBundleDisplayName"] as! String) Version \(Bundle.main.infoDictionary!["CFBundleShortVersionString"] as! String)"
+	}
+	
+	func pageLabel(_ page: SettingsPage) -> some View {
+		Label {
+			Text(page.title)
+		} icon: {
+			LNSettingsIcon(systemImage: page.systemImage, color: page.color)
 		}
 	}
 	
 	@ViewBuilder
-	func popupSettingsForm<C: View>(isRoot: Bool = false, @ViewBuilder _ content: () -> C) -> some View {
+	func pageSettings(_ page: SettingsPage) -> some View {
+		switch page {
+		case .popupBars:
+			popupSettings()
+		case .demoScenes:
+			demoSceneSettings()
+		case .debug:
+			debugSettings()
+		case .presentation:
+			presentationSettings()
+		}
+	}
+	
+	func pageMatchesSearch(_ page: SettingsPage) -> Bool {
+		guard searchText.isEmpty == false else {
+			return true
+		}
+		
+		var searchTerms = [String]()
+		_ = LNTextCollector(&searchTerms) {
+			pageSettings(page)
+		}
+		return searchTerms.contains { $0.matches(searchText) }
+	}
+	
+	@ViewBuilder
+	func pageContent(_ page: SettingsPage, isSplitViewDetail: Bool = false) -> some View {
+		Group {
+			if page == .popupBars {
+				VStack(spacing: 0) {
+					if #available(iOS 17.0, *) {
+						//Not in a List: UIKit does not propagate trait changes to view controllers hosted in list cells
+						GeometryReader { proxy in
+							//Matches inset grouped sections: the layout margin or the safe area inset, whichever is larger
+							let margin: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 20 : 16
+							SettingsLivePreview()
+								.frame(height: 240)
+								.background(Color(.secondarySystemGroupedBackground))
+								.clipShape(RoundedRectangle(cornerRadius: LNPopupSettingsHasOS26Glass() ? 26 : 10, style: .continuous))
+								.padding(.leading, isSplitViewDetail ? margin : max(margin - proxy.safeAreaInsets.leading, 0))
+								.padding(.trailing, max(margin - proxy.safeAreaInsets.trailing, 0))
+						}
+						.frame(height: 240)
+						.padding(.bottom, 18)
+						.background(Color(.systemGroupedBackground))
+					}
+					popupSettingsForm {
+						pageSettings(page)
+					}
+				}
+			} else {
+				popupSettingsForm {
+					pageSettings(page)
+				}
+			}
+		}
+		.navigationTitle(page.title)
+		.navigationBarTitleDisplayMode(.inline)
+	}
+	
+	@ViewBuilder
+	func deepSection(_ page: SettingsPage) -> some View {
+		if isSearching {
+			pageSettings(page)
+		} else {
+			NavigationLink(value: page) {
+				pageLabel(page)
+			}
+		}
+	}
+	
+	@ToolbarContentBuilder
+	func settingsToolbar() -> some ToolbarContent {
+		ToolbarItem(id: "reset", placement: .topBarLeading) {
+			Button {
+				SettingsViewController.reset()
+			} label: {
+				Label(NSLocalizedString("Reset", comment: ""), systemImage: "arrow.counterclockwise")
+					.labelStyle(.toolbar)
+			}
+#if targetEnvironment(macCatalyst)
+			.buttonStyle(.plain)
+#endif
+		}
+		ToolbarItem(id: "done", placement: .confirmationAction) {
+			Button {
+				if let onDismiss {
+					onDismiss()
+				} else {
+					self.presentationMode.wrappedValue.dismiss()
+				}
+			} label: {
+				Label(NSLocalizedString("Done", comment: ""), systemImage: "checkmark")
+					.labelStyle(.toolbarDone)
+			}
+#if targetEnvironment(macCatalyst)
+			.buttonStyle(.plain)
+#endif
+		}
+	}
+	
+	@ViewBuilder
+	func popupSettingsForm<C: View>(@ViewBuilder _ content: () -> C) -> some View {
 		Form {
 			content()
 		}
@@ -576,65 +727,35 @@ struct SettingsForm : View {
 #endif
 		.pickerStyle(.inline)
 		.toolbar {
-			if isLNPopupUIExample || isRoot == false {
-				ToolbarItem(id: "reset", placement: .topBarLeading) {
-					Button {
-						SettingsViewController.reset()
-					} label: {
-						Label(NSLocalizedString("Reset", comment: ""), systemImage: "arrow.counterclockwise")
-							.labelStyle(.toolbar)
-					}
-#if targetEnvironment(macCatalyst)
-					.buttonStyle(.plain)
-#endif
-				}
-				ToolbarItem(id: "done", placement: .confirmationAction) {
-					Button {
-						if let onDismiss {
-							onDismiss()
-						} else {
-							self.presentationMode.wrappedValue.dismiss()
-						}
-					} label: {
-						Label(NSLocalizedString("Done", comment: ""), systemImage: "checkmark")
-							.labelStyle(.toolbarDone)
-					}
-#if targetEnvironment(macCatalyst)
-					.buttonStyle(.plain)
-#endif
-				}
-			}
+			settingsToolbar()
 		}
 #if targetEnvironment(macCatalyst)
 		.contentMargins(.bottom, 12.0, for: .scrollIndicators)
 #endif
-		.animation(.default, value: marqueeEnabled)
+		.animation(.default, value: settings.marqueeEnabled)
 	}
 	
 	var body: some View {
+		if let page {
+			pageContent(page, isSplitViewDetail: isSplitViewDetail)
+		} else {
+			rootContent
+		}
+	}
+	
+	var rootContent: some View {
 		var searchTerms = [String]()
 		let form = LNTextCollector(&searchTerms) {
-			popupSettingsForm(isRoot: true) {
-				deepSection("Popup Bars & Content", systemImage: "rectangle.bottomthird.inset.filled", color: .pink) {
-					popupSettings()
-				}
-				
-				deepSection("Demo Scenes", systemImage: "play.rectangle.on.rectangle.fill", color: .green) {
-					demoSceneSettings()
-				}
-				
-				deepSection("Debug", systemImage: "ladybug.fill", color: .gray) {
-					debugSettings()
-				}
-				
-				deepSection("Presentation & Demonstration", systemImage: "rectangle.inset.filled.and.person.filled", color: .blue) {
-					presentationSettings()
-				}
+			popupSettingsForm {
+				deepSection(.popupBars)
+				deepSection(.demoScenes)
+				deepSection(.debug)
+				deepSection(.presentation)
 				
 				SearchAdaptingSection(searchText) { _ in
 					EmptyView()
 				} footer: {
-					LNText("\(Bundle.main.infoDictionary!["CFBundleDisplayName"] as! String) Version \(Bundle.main.infoDictionary!["CFBundleShortVersionString"] as! String)")
+					LNText(versionString)
 				}
 			}
 		}
@@ -656,7 +777,7 @@ struct SettingsForm : View {
 	@ViewBuilder
 	func popupSettings() -> some View {
 		SearchAdaptingSection(searchText) { _ in
-			Picker(selection: $barStyle) {
+			Picker(selection: settings.$barStyle) {
 				LNText("Default").tag(LNPopupBar.Style.default)
 				LNText("Floating Compact").tag(LNPopupBar.Style.floatingCompact)
 				LNText("Floating").tag(LNPopupBar.Style.floating)
@@ -670,7 +791,7 @@ struct SettingsForm : View {
 		}
 		
 		SearchAdaptingSection(searchText) { _ in
-			Picker(selection: $interactionStyle) {
+			Picker(selection: settings.$interactionStyle) {
 				LNText("Automatic").tag(UIViewController.__PopupInteractionStyle.automatic)
 			}
 		} header: {
@@ -680,7 +801,7 @@ struct SettingsForm : View {
 		}
 		
 		SearchAdaptingSection(searchText) { _ in
-			Picker(selection: $interactionStyle) {
+			Picker(selection: settings.$interactionStyle) {
 				LNText("Default").tag(UIViewController.__PopupInteractionStyle.default)
 				LNText("Snap").tag(UIViewController.__PopupInteractionStyle.snap)
 				LNText("Drag").tag(UIViewController.__PopupInteractionStyle.drag)
@@ -691,7 +812,7 @@ struct SettingsForm : View {
 			LNText("Traditional interaction styles.")
 		}
 		
-		SearchAdaptingPickerGroup(searchText, selection: $blurEffectStyle) {
+		SearchAdaptingPickerGroup(searchText, selection: settings.$blurEffectStyle) {
 			PickerGroupContent {
 				LNText("Default").tag(UIBlurEffect.Style.default)
 			} footer: {
@@ -731,7 +852,7 @@ struct SettingsForm : View {
 			LNText("Background Visual Effect")
 		}
 		
-		SearchAdaptingPickerGroup(searchText, selection: $closeButtonStyle) {
+		SearchAdaptingPickerGroup(searchText, selection: settings.$closeButtonStyle) {
 			PickerGroupContent {
 				LNText("Default").tag(LNPopupCloseButton.Style.default)
 			} footer: {
@@ -776,7 +897,7 @@ struct SettingsForm : View {
 		}
 		
 		SearchAdaptingSection(searchText) { _ in
-			Picker(selection: $closeButtonPositioning) {
+			Picker(selection: settings.$closeButtonPositioning) {
 				LNText("Default").tag(LNPopupCloseButton.Positioning.default)
 				LNText("Leading").tag(LNPopupCloseButton.Positioning.leading)
 				LNText("Center").tag(LNPopupCloseButton.Positioning.center)
@@ -787,7 +908,7 @@ struct SettingsForm : View {
 		}
 		
 		SearchAdaptingSection(searchText) { _ in
-			Picker(selection: $progressViewStyle) {
+			Picker(selection: settings.$progressViewStyle) {
 				LNText("Default").tag(LNPopupBar.ProgressViewStyle.default)
 				LNText("Top").tag(LNPopupBar.ProgressViewStyle.top)
 				LNText("Bottom").tag(LNPopupBar.ProgressViewStyle.bottom)
@@ -799,7 +920,7 @@ struct SettingsForm : View {
 		
 		if LNPopupSettingsHasOS26Glass() {
 			SearchAdaptingSection(searchText) { searchText in
-				LNToggle("Bar Shine", isOn: $shineEnabled, searchString: searchText)
+				LNToggle("Bar Shine", isOn: settings.$shineEnabled, searchString: searchText)
 			} header: {
 				LNText("Shine")
 			} footer: {
@@ -808,9 +929,9 @@ struct SettingsForm : View {
 		}
 		
 		SearchAdaptingSection(searchText) { searchText in
-			LNToggle("Title & Subtitle Label Marquee", isOn: $marqueeEnabled, searchString: searchText)
-			if marqueeEnabled {
-				LNToggle("Coordinate Marquee Labels", isOn: $marqueeCoordinationEnabled, searchString: searchText)
+			LNToggle("Title & Subtitle Label Marquee", isOn: settings.$marqueeEnabled, searchString: searchText)
+			if settings.marqueeEnabled {
+				LNToggle("Coordinate Marquee Labels", isOn: settings.$marqueeCoordinationEnabled, searchString: searchText)
 			}
 		} header: {
 			LNText("Marquee")
@@ -818,22 +939,22 @@ struct SettingsForm : View {
 		
 		if !isLNPopupUIExample {
 			SearchAdaptingSection(searchText) { searchText in
-				LNToggle("Longer Lorem Ipsum Titles", isOn: $longerLoremIpsumTitles, searchString: searchText)
+				LNToggle("Longer Lorem Ipsum Titles", isOn: settings.$longerLoremIpsumTitles, searchString: searchText)
 			} footer: {
 				LNText("Sets popup bar titles to longer lorem ipsum strings in standard demo scenes.")
 			}
 		}
 		
 		SearchAdaptingSection(searchText) { searchText in
-			LNToggle("Allow Indirect Pointer Interaction", isOn: $enableIndirectPointerInteraction, searchString: searchText)
+			LNToggle("Allow Indirect Pointer Interaction", isOn: settings.$enableIndirectPointerInteraction, searchString: searchText)
 		} footer: {
 			LNText("Enables indirect pointer (mouse) interactions.")
 		}
 		
 		if !isLNPopupUIExample {
 			SearchAdaptingSection(searchText) { searchText in
-				LNToggle("Open Over Split View Controller", isOn: $enableOpenOverSplitView, searchString: searchText)
-				LNToggle("Popup Bar Avoids Primary Column", isOn: $enableAvoidPrimaryColumn, searchString: searchText)
+				LNToggle("Open Over Split View Controller", isOn: settings.$enableOpenOverSplitView, searchString: searchText)
+				LNToggle("Popup Bar Avoids Primary Column", isOn: settings.$enableAvoidPrimaryColumn, searchString: searchText)
 			} header: {
 				LNText("Split View Controllers")
 			} footer: {
@@ -842,7 +963,7 @@ struct SettingsForm : View {
 		}
 		
 		SearchAdaptingSection(searchText) { searchText in
-			LNToggle("Popup Interaction Haptic Feedback", isOn: $hapticFeedback, searchString: searchText)
+			LNToggle("Popup Interaction Haptic Feedback", isOn: settings.$hapticFeedback, searchString: searchText)
 		} header: {
 			LNText("Haptic Feedback")
 		} footer: {
@@ -850,7 +971,7 @@ struct SettingsForm : View {
 		}
 		
 		SearchAdaptingSection(searchText) { searchText in
-			Picker(selection: $transitionType) {
+			Picker(selection: settings.$transitionType) {
 				ForEach(transitionTypes) { type in
 					LNText(type.title).tag(type.id)
 				}
@@ -869,7 +990,7 @@ struct SettingsForm : View {
 		
 		if !LNPopupSettingsHasOS26Glass() {
 			SearchAdaptingSection(searchText) { searchText in
-				LNToggle("Extend Bar Under Safe Area", isOn: $extendBar, searchString: searchText)
+				LNToggle("Extend Bar Under Safe Area", isOn: settings.$extendBar, searchString: searchText)
 			} footer: {
 				if isLNPopupUIExample {
 					LNText("Calls the `popupBarShouldExtendPopupBarUnderSafeArea()` modifier with a value of `true` in standard demo scenes.")
@@ -881,7 +1002,7 @@ struct SettingsForm : View {
 		
 		if LNPopupSettingsHasOS26Glass() {
 			SearchAdaptingSection(searchText) { searchText in
-				LNToggle("Inherit Bottom Bar Metrics", isOn: $minimizationEnabled, searchString: searchText)
+				LNToggle("Inherit Bottom Bar Metrics", isOn: settings.$minimizationEnabled, searchString: searchText)
 			} footer: {
 				if isLNPopupUIExample {
 					LNText("Enables inheriting bottom docking bar metrics for the popup bar, including minimization into tab bars.")
@@ -892,7 +1013,7 @@ struct SettingsForm : View {
 			
 			if #available(iOS 27.0, *), !isLNPopupUIExample {
 				SearchAdaptingSection(searchText) { searchText in
-					LNToggle("Tab Bars Adjust Layout", isOn: $adjustsTabBarLayout, searchString: searchText)
+					LNToggle("Tab Bars Adjust Layout", isOn: settings.$adjustsTabBarLayout, searchString: searchText)
 				} footer: {
 					LNText("Enables tab bar layout adjustment when a popup bar is presented.")
 				}
@@ -901,41 +1022,41 @@ struct SettingsForm : View {
 		
 		if UIDevice.current.userInterfaceIdiom == .pad {
 			SearchAdaptingSection(searchText) { searchText in
-				LNToggle("Limit Width of Floating Bar", isOn: $limitFloatingWidth, searchString: searchText)
+				LNToggle("Limit Width of Floating Bar", isOn: settings.$limitFloatingWidth, searchString: searchText)
 			} footer: {
 				LNText("Limits the width of a floating popup bar to a system-determined value in standard demo scenes.")
 			}
 		}
 		
 		SearchAdaptingSection(searchText) { searchText in
-			LNToggle("Context Menu Interactions", isOn: $contextMenu, searchString: searchText)
+			LNToggle("Context Menu Interactions", isOn: settings.$contextMenu, searchString: searchText)
 		} footer: {
 			LNText("Enables popup bar context menu interaction in standard demo scenes.")
 		}
 		
 		SearchAdaptingSection(searchText) { searchText in
-			LNToggle("Customizations", isOn: $enableCustomizations, searchString: searchText)
+			LNToggle("Customizations", isOn: settings.$enableCustomizations, searchString: searchText)
 		} footer: {
 			LNText("Enables popup bar customizations in standard demo scenes.")
 		}
 		
 		if isLNPopupUIExample {
 			SearchAdaptingSection(searchText) { searchText in
-				LNToggle("SwiftUI Titles", isOn: $enableCustomLabels, searchString: searchText)
+				LNToggle("SwiftUI Titles", isOn: settings.$enableCustomLabels, searchString: searchText)
 			} footer: {
 				LNText("Enables the use of custom SwiftUI titles in standard demo scenes.")
 			}
 		}
 		
 		SearchAdaptingSection(searchText) { searchText in
-			LNToggle("Custom Popup Bar", isOn: $customPopupBar, searchString: searchText)
+			LNToggle("Custom Popup Bar", isOn: settings.$customPopupBar, searchString: searchText)
 		} footer: {
 			LNText("Enables a custom popup bar in standard demo scenes.")
 		}
 		
 		if !isLNPopupUIExample {
 			SearchAdaptingSection(searchText) { searchText in
-				Picker(selection: $useScrollingPopupContent) {
+				Picker(selection: settings.$useScrollingPopupContent) {
 					LNText("Default").tag(0)
 					
 					LNText("Vertical Scroll").tag(10)
@@ -964,7 +1085,7 @@ struct SettingsForm : View {
 				.pickerStyle(.menu)
 				.tint(.secondary)
 			} footer: {
-				switch useScrollingPopupContent {
+				switch settings.useScrollingPopupContent {
 				case 10:
 					LNText("Uses vertical scrolling popup content in standard demo scenes.")
 				case 11:
@@ -990,7 +1111,7 @@ struct SettingsForm : View {
 	func demoSceneSettings() -> some View {
 		if #available(iOS 18.0, *), UIDevice.current.userInterfaceIdiom == .pad {
 			SearchAdaptingSection(searchText) { searchText in
-				LNToggle("Tab \(isLNPopupUIExample ? "Views" : "Bar Controllers") Have Sidebars", isOn: $tabBarHasSidebar, searchString: searchText)
+				LNToggle("Tab \(isLNPopupUIExample ? "Views" : "Bar Controllers") Have Sidebars", isOn: settings.$tabBarHasSidebar, searchString: searchText)
 			} footer: {
 				LNText("Add support for sidebar to standard tab \(isLNPopupUIExample ? "view" : "bar controller") scenes.")
 			}
@@ -998,7 +1119,7 @@ struct SettingsForm : View {
 		
 		if LNPopupSettingsHasOS26Glass() {
 			SearchAdaptingSection(searchText) { searchText in
-				LNToggle("Disable Search Tabs", isOn: $disableSearchTab, searchString: searchText)
+				LNToggle("Disable Search Tabs", isOn: settings.$disableSearchTab, searchString: searchText)
 			} footer: {
 				LNText("Disables search tabs in Music scenes.")
 			}
@@ -1006,14 +1127,14 @@ struct SettingsForm : View {
 		
 		if #available(iOS 27.0, *) {
 			SearchAdaptingSection(searchText) { searchText in
-				LNToggle("Prominent Search Tabs", isOn: $enableProminentSearchTab, searchString: searchText)
+				LNToggle("Prominent Search Tabs", isOn: settings.$enableProminentSearchTab, searchString: searchText)
 			} footer: {
 				LNText("Enables prominent search tabs in standard scenes on iOS 27.0 and above.")
 			}
 		}
 		
 		SearchAdaptingSection(searchText) { searchText in
-			LNToggle("Hides Bottom Bar When Pushed", isOn: $hideBottomBar, searchString: searchText)
+			LNToggle("Hides Bottom Bar When Pushed", isOn: settings.$hideBottomBar, searchString: searchText)
 		} footer: {
 			if isLNPopupUIExample == false {
 				LNText("Sets the `hidesBottomBarWhenPushed` property of pushed controllers in standard demo scenes.")
@@ -1024,7 +1145,7 @@ struct SettingsForm : View {
 		
 		if isLNPopupUIExample == false && !LNPopupSettingsHasOS26Glass() {
 			SearchAdaptingSection(searchText) { searchText in
-				LNToggle("Disable Scroll Edge Appearance", isOn: $disableScrollEdgeAppearance, searchString: searchText)
+				LNToggle("Disable Scroll Edge Appearance", isOn: settings.$disableScrollEdgeAppearance, searchString: searchText)
 			} footer: {
 				LNText("Disables the scroll edge appearance for system bars in standard demo scenes.")
 			}
@@ -1032,21 +1153,21 @@ struct SettingsForm : View {
 		
 		if !isLNPopupUIExample {
 			SearchAdaptingSection(searchText) { searchText in
-				LNToggle("Invert Demo Scene Colors", isOn: $invertDemoSceneColors, searchString: searchText)
+				LNToggle("Invert Demo Scene Colors", isOn: settings.$invertDemoSceneColors, searchString: searchText)
 			} footer: {
 				LNText("Inverts random background colors in standard demo scenes.")
 			}
 		}
 		
 		SearchAdaptingSection(searchText) { searchText in
-			LNToggle("Disable Demo Scene Colors", isOn: $disableDemoSceneColors, searchString: searchText)
+			LNToggle("Disable Demo Scene Colors", isOn: settings.$disableDemoSceneColors, searchString: searchText)
 		} footer: {
 			LNText("Disables random background colors in standard demo scenes.")
 		}
 		
 		if isLNPopupUIExample {
 			SearchAdaptingSection(searchText) { searchText in
-				LNToggle("Use Funky Inherited Font", isOn: $enableFunkyInheritedFont, searchString: searchText)
+				LNToggle("Use Funky Inherited Font", isOn: settings.$enableFunkyInheritedFont, searchString: searchText)
 			} footer: {
 				LNText("Enables an environment font that is inherited by the popup bar.")
 			}
@@ -1057,24 +1178,24 @@ struct SettingsForm : View {
 		if #available(iOS 27.1, *) {
 			SearchAdaptingSection(searchText) { searchText in
 				Group {
-					LNMenuPicker("Vertical Bar Behavior", selection: $duoVerticalBarBehavior) {
+					LNMenuPicker("Vertical Bar Behavior", selection: settings.$duoVerticalBarBehavior) {
 						LNText("Automatic").tag(UIVerticalBarBehavior.automatic.rawValue)
 						LNText("Disabled").tag(UIVerticalBarBehavior.disabled.rawValue)
 					}
 					
-					LNMenuPicker("Popup Content Vertical Bar Behavior", selection: $duoPopupContentVerticalBarBehavior) {
+					LNMenuPicker("Popup Content Vertical Bar Behavior", selection: settings.$duoPopupContentVerticalBarBehavior) {
 						LNText("Automatic").tag(UIVerticalBarBehavior.automatic.rawValue)
 						LNText("Disabled").tag(UIVerticalBarBehavior.disabled.rawValue)
 					}
 					
-					LNMenuPicker("Bar Button Item Axis Behavior", selection: $duoBarButtonItemAxisBehavior) {
+					LNMenuPicker("Bar Button Item Axis Behavior", selection: settings.$duoBarButtonItemAxisBehavior) {
 						LNText("Automatic").tag(UIBarButtonItem.AxisBehavior.automatic.rawValue)
 						LNText("Horizontal Only").tag(UIBarButtonItem.AxisBehavior.horizontalOnly.rawValue)
 						LNText("Vertical Preferred").tag(UIBarButtonItem.AxisBehavior.verticalPreferred.rawValue)
 					}
 				}.tint(.secondary)
 				
-				LNToggle("Embed Popup Content In Arrangement View", isOn: $duoEmbedContentInArrangementView, searchString: searchText)
+				LNToggle("Embed Popup Content In Arrangement View", isOn: settings.$duoEmbedContentInArrangementView, searchString: searchText)
 			} header: {
 				LNText("iPhone Duo")
 			} footer: {
@@ -1088,12 +1209,12 @@ struct SettingsForm : View {
 	@ViewBuilder
 	func debugSettings() -> some View {
 		SearchAdaptingSection(searchText) { searchText in
-			LNToggle("Layout Debug", isOn: $layoutDebug, searchString: searchText)
-			LNToggle("Button Layout Debug", isOn: $buttonLayoutDebug, searchString: searchText)
-			LNToggle("Title Layout Debug", isOn: $titleLayoutDebug, searchString: searchText)
-			LNToggle("Hide Content View", isOn: $hidePopupBarContentView, searchString: searchText)
-			LNToggle("Hide Floating Shadow", isOn: $hidePopupBarShadow, searchString: searchText)
-			LNToggle("Slow Bar & Popup Transitions", isOn: $enableSlowTransitionsDebug, searchString: searchText)
+			LNToggle("Layout Debug", isOn: settings.$layoutDebug, searchString: searchText)
+			LNToggle("Button Layout Debug", isOn: settings.$buttonLayoutDebug, searchString: searchText)
+			LNToggle("Title Layout Debug", isOn: settings.$titleLayoutDebug, searchString: searchText)
+			LNToggle("Hide Content View", isOn: settings.$hidePopupBarContentView, searchString: searchText)
+			LNToggle("Hide Floating Shadow", isOn: settings.$hidePopupBarShadow, searchString: searchText)
+			LNToggle("Slow Bar & Popup Transitions", isOn: settings.$enableSlowTransitionsDebug, searchString: searchText)
 		} header: {
 			LNText("Popup Bar Debug")
 		}
@@ -1101,13 +1222,21 @@ struct SettingsForm : View {
 	
 	@ViewBuilder
 	func presentationSettings() -> some View {
-		LNToggle("Use Right-to-Left\nPseudolanguage With\nRight-to-Left Strings", isOn: $forceRTL, searchString: searchText) {
+#if !targetEnvironment(macCatalyst)
+		SearchAdaptingSection(searchText) { searchText in
+			LNToggle("Touch Visualizer", isOn: settings.$touchVisualizer, searchString: searchText)
+		} footer: {
+			LNText("Enables visualization of touches within the app, for demo purposes.")
+		}
+#endif
+		
+		LNToggle("Use Right-to-Left\nPseudolanguage With\nRight-to-Left Strings", isOn: settings.$forceRTL, searchString: searchText) {
 			SettingsViewController.toggleRTL { accepted in
 				guard accepted else {
 					return
 				}
 				
-				forceRTL.toggle()
+				settings.forceRTL.toggle()
 			}
 		}
 #if targetEnvironment(macCatalyst)
@@ -1119,7 +1248,7 @@ struct SettingsForm : View {
 			NavigationLink {
 				Form {
 					Section {
-						Picker(selection: $debugScaling) {
+						Picker(selection: settings.$debugScaling) {
 							LNText("Default").tag(0.0)
 						}
 					} footer: {
@@ -1127,7 +1256,7 @@ struct SettingsForm : View {
 					}
 					
 					Section {
-						Picker(selection: $debugScaling) {
+						Picker(selection: settings.$debugScaling) {
 							LNText("320").tag(320.0)
 						}
 					} footer: {
@@ -1135,7 +1264,7 @@ struct SettingsForm : View {
 					}
 					
 					Section {
-						Picker(selection: $debugScaling) {
+						Picker(selection: settings.$debugScaling) {
 							LNText("375").tag(375.0)
 							LNText("390").tag(390.0)
 							LNText("393").tag(393.0)
@@ -1145,7 +1274,7 @@ struct SettingsForm : View {
 					}
 					
 					Section {
-						Picker(selection: $debugScaling) {
+						Picker(selection: settings.$debugScaling) {
 							LNText("414").tag(414.0)
 							LNText("428").tag(428.0)
 							LNText("430").tag(430.0)
@@ -1153,22 +1282,16 @@ struct SettingsForm : View {
 					} footer: {
 						LNText("Max & Plus phones.")
 					}
-				}.pickerStyle(.inline).navigationTitle(NSLocalizedString("Scaling", comment: ""))
+				}.pickerStyle(.inline).navigationTitle(NSLocalizedString("Scaling", comment: "")).navigationBarTitleDisplayMode(.inline)
 			} label: {
 				HStack {
 					LNText("Scaling")
 					Spacer()
-					LNText(debugScaling == 0 ? "Default" : "\(String(format: "%.0f", debugScaling))").foregroundColor(.secondary)
+					LNText(settings.debugScaling == 0 ? "Default" : "\(String(format: "%.0f", settings.debugScaling))").foregroundColor(.secondary)
 				}
 			}
 		}
 #endif
-		
-		SearchAdaptingSection(searchText) { searchText in
-			LNToggle("Touch Visualizer", isOn: $touchVisualizer, searchString: searchText)
-		} footer: {
-			LNText("Enables visualization of touches within the app, for demo purposes.")
-		}
 	}
 }
 
@@ -1263,26 +1386,144 @@ struct SettingsView : View {
 		self.onDismiss = onDismiss
 	}
 	
-	@ViewBuilder var body: some View {
+	@ViewBuilder
+	var body: some View {
 		ZStack {
 			SettingsForm(searchText: $searchText, onDismiss: onDismiss)
 		}
 		.navigationTitle(NSLocalizedString("Settings", comment: ""))
 		.searchable(text: $searchText, prompt: NSLocalizedString("Search", comment: ""))
 		.navigationBarTitleDisplayMode(.inline)
+		.navigationDestination(for: SettingsPage.self) { page in
+			SettingsForm(searchText: $searchText, onDismiss: onDismiss, page: page)
+				.searchable(text: $searchText, prompt: NSLocalizedString("Search", comment: ""))
+		}
 	}
 }
 
-class SettingsViewController: UIHostingController<SettingsView> {
-	required init() {
-		super.init(rootView: SettingsView())
+struct SettingsSidebarToggleRemovalModifier: ViewModifier {
+	func body(content: Content) -> some View {
+		if #available(iOS 17, *) {
+			content
+				.toolbar(removing: .sidebarToggle)
+		} else {
+			content
+		}
+	}
+}
+
+struct SettingsSplitView : View {
+	@Binding var selection: SettingsPage?
+	let onDismiss: (() -> ())?
+	
+	@State private var searchText = ""
+	@State private var selectionBeforeSearch: SettingsPage?
+	@State private var columnVisibility = NavigationSplitViewVisibility.all
+	
+	var form: SettingsForm {
+		SettingsForm(searchText: $searchText, onDismiss: onDismiss)
+	}
+	
+	var matchingPages: [SettingsPage] {
+		let form = form
+		return SettingsPage.allCases.filter { form.pageMatchesSearch($0) }
+	}
+	
+	var body: some View {
+		let form = form
+		let matchingPages = matchingPages
 		
+		NavigationSplitView(columnVisibility: $columnVisibility) {
+			List(selection: $selection) {
+				Section {
+					ForEach(matchingPages) { page in
+						NavigationLink(value: page) {
+							form.pageLabel(page)
+						}
+					}
+				} footer: {
+					if searchText.isEmpty {
+						Text(form.versionString)
+					}
+				}
+			}
+			.listStyle(.sidebar)
+			.navigationTitle(NSLocalizedString("Settings", comment: ""))
+			.searchable(text: $searchText, placement: .sidebar, prompt: NSLocalizedString("Search", comment: ""))
+			.modifier(SettingsSidebarToggleRemovalModifier())
+		} detail: {
+			NavigationStack {
+				if let selection, matchingPages.contains(selection) {
+					SettingsForm(searchText: $searchText, onDismiss: onDismiss, page: selection, isSplitViewDetail: true)
+				} else {
+					ZStack {
+						Color(.systemGroupedBackground)
+							.ignoresSafeArea()
+						if #available(iOS 17, *), searchText.isEmpty == false {
+							ContentUnavailableView.search(text: searchText)
+						}
+					}
+					.toolbar {
+						form.settingsToolbar()
+					}
+				}
+			}
+		}
+		.navigationSplitViewStyle(.balanced)
+		.onChange(of: columnVisibility) { visibility in
+			if visibility != .all {
+				columnVisibility = .all
+			}
+		}
+		.onAppear {
+			if selection == nil {
+				selection = .popupBars
+			}
+		}
+		.onChange(of: searchText) { searchText in
+			if searchText.isEmpty {
+				if let selectionBeforeSearch {
+					selection = selectionBeforeSearch
+				}
+				selectionBeforeSearch = nil
+				return
+			}
+			
+			if selectionBeforeSearch == nil {
+				selectionBeforeSearch = selection
+			}
+			
+			let matchingPages = self.matchingPages
+			if let selection, matchingPages.contains(selection) {
+				return
+			}
+			if let first = matchingPages.first {
+				selection = first
+			}
+		}
+	}
+}
+
+class SettingsViewController: UIHostingController<SettingsNavView> {
+	required init() {
+		weak var weakSelf: SettingsViewController?
+		
+		super.init(rootView: SettingsNavView {
+			weakSelf?.presentingViewController?.dismiss(animated: true)
+		})
+		
+		weakSelf = self
 		sharedInit()
 	}
 	
 	required init?(coder aDecoder: NSCoder) {
-		super.init(coder: aDecoder, rootView: SettingsView())
-
+		weak var weakSelf: SettingsViewController?
+		
+		super.init(coder: aDecoder, rootView: SettingsNavView {
+			weakSelf?.presentingViewController?.dismiss(animated: true)
+		})
+		
+		weakSelf = self
 		sharedInit()
 	}
 	
@@ -1294,33 +1535,6 @@ class SettingsViewController: UIHostingController<SettingsView> {
 #endif
 		
 		self.preferredContentSize = CGSize(width: width, height: 600)
-		
-		setupButtons()
-	}
-	
-	func setupButtons() {
-		let done = UIBarButtonItem(systemItem: .done)
-		done.primaryAction = UIAction { [weak self] _ in
-			guard let self else {
-				return
-			}
-			
-			self.presentingViewController?.dismiss(animated: true)
-		}
-		if #available(iOS 26.0, *) {
-			done.identifier = "done"
-		}
-		
-		let reset = UIBarButtonItem(title: "Reset", image: UIImage(systemName: "arrow.counterclockwise"))
-		reset.primaryAction = UIAction { _ in
-			SettingsViewController.reset()
-		}
-		if #available(iOS 26.0, *) {
-			reset.identifier = "reset"
-		}
-		
-		navigationItem.rightBarButtonItem = done
-		navigationItem.leftBarButtonItem = reset
 	}
 	
 	enum ResetAlertChoice {
@@ -1426,9 +1640,40 @@ class SettingsViewController: UIHostingController<SettingsView> {
 
 @available(iOS 16.0, *)
 struct SettingsNavView: View {
+	let onDismiss: (() -> ())?
+	
+	init(onDismiss: (() -> ())? = nil) {
+		self.onDismiss = onDismiss
+	}
+	
+	@Environment(\.horizontalSizeClass) private var horizontalSizeClass
+	@Environment(\.dismiss) private var dismiss
+	@State private var selection: SettingsPage?
+	@State private var path: [SettingsPage] = []
+
 	var body: some View {
-		NavigationStack {
-			SettingsView()
+		let onDismiss = onDismiss ?? { dismiss() }
+
+		Group {
+			if horizontalSizeClass == .compact {
+				NavigationStack(path: $path) {
+					SettingsView(onDismiss: onDismiss)
+				}
+			} else {
+				SettingsSplitView(selection: $selection, onDismiss: onDismiss)
+			}
+		}
+		.onChange(of: horizontalSizeClass) { horizontalSizeClass in
+			if horizontalSizeClass == .compact {
+				path = selection.map { [$0] } ?? []
+			} else if let page = path.first {
+				selection = page
+			}
+		}
+		.onChange(of: path) { path in
+			if let page = path.first {
+				selection = page
+			}
 		}
 	}
 }
