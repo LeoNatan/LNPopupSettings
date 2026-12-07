@@ -511,6 +511,7 @@ enum SettingsPage: Hashable, CaseIterable, Identifiable {
 	case demoScenes
 	case debug
 	case presentation
+	case duo
 
 	var title: LocalizedStringKey {
 		switch self {
@@ -522,6 +523,8 @@ enum SettingsPage: Hashable, CaseIterable, Identifiable {
 			"Debug"
 		case .presentation:
 			"Presentation & Demonstration"
+		case .duo:
+			"iPhone Duo"
 		}
 	}
 
@@ -529,7 +532,16 @@ enum SettingsPage: Hashable, CaseIterable, Identifiable {
 		self
 	}
 
-	var systemImage: String {
+	var parent: SettingsPage? {
+		switch self {
+		case .duo:
+			.demoScenes
+		default:
+			nil
+		}
+	}
+
+	var systemImage: String? {
 		switch self {
 		case .popupBars:
 			"rectangle.bottomthird.inset.filled"
@@ -539,6 +551,8 @@ enum SettingsPage: Hashable, CaseIterable, Identifiable {
 			"hammer.fill"
 		case .presentation:
 			"hand.tap.fill"
+		case .duo:
+			nil
 		}
 	}
 
@@ -552,6 +566,8 @@ enum SettingsPage: Hashable, CaseIterable, Identifiable {
 			.gray
 		case .presentation:
 			.blue
+		case .duo:
+			.yellow
 		}
 	}
 }
@@ -605,7 +621,9 @@ struct SettingsForm : View {
 		Label {
 			Text(page.title)
 		} icon: {
-			LNSettingsIcon(systemImage: page.systemImage, color: page.color)
+			if let systemImage = page.systemImage {
+				LNSettingsIcon(systemImage: systemImage, color: page.color)
+			}
 		}
 	}
 	
@@ -620,6 +638,10 @@ struct SettingsForm : View {
 			debugSettings()
 		case .presentation:
 			presentationSettings()
+		case .duo:
+			if #available(iOS 27.1, *) {
+				iPhoneDuoSettings()
+			}
 		}
 	}
 	
@@ -1109,6 +1131,20 @@ struct SettingsForm : View {
 	
 	@ViewBuilder
 	func demoSceneSettings() -> some View {
+#if !targetEnvironment(macCatalyst)
+#if canImport(UIKit, _version: 9127.0.85)
+		if #available(iOS 27.1, *) {
+			SearchAdaptingSection(searchText) { searchText in
+				deepSection(.duo)
+			} header: {
+				LNText("iPhone Duo")
+			} footer: {
+				LNText("Controls settings unique to iPhone Duo in standard demo scenes.")
+			}
+		}
+#endif
+#endif
+		
 		if #available(iOS 18.0, *), UIDevice.current.userInterfaceIdiom == .pad {
 			SearchAdaptingSection(searchText) { searchText in
 				LNToggle("Tab \(isLNPopupUIExample ? "Views" : "Bar Controllers") Have Sidebars", isOn: settings.$tabBarHasSidebar, searchString: searchText)
@@ -1172,38 +1208,6 @@ struct SettingsForm : View {
 				LNText("Enables an environment font that is inherited by the popup bar.")
 			}
 		}
-		
-#if !targetEnvironment(macCatalyst)
-#if canImport(UIKit, _version: 9127.0.85)
-		if #available(iOS 27.1, *) {
-			SearchAdaptingSection(searchText) { searchText in
-				Group {
-					LNMenuPicker("Vertical Bar Behavior", selection: settings.$duoVerticalBarBehavior) {
-						LNText("Automatic").tag(UIVerticalBarBehavior.automatic.rawValue)
-						LNText("Disabled").tag(UIVerticalBarBehavior.disabled.rawValue)
-					}
-					
-					LNMenuPicker("Popup Content Vertical Bar Behavior", selection: settings.$duoPopupContentVerticalBarBehavior) {
-						LNText("Automatic").tag(UIVerticalBarBehavior.automatic.rawValue)
-						LNText("Disabled").tag(UIVerticalBarBehavior.disabled.rawValue)
-					}
-					
-					LNMenuPicker("Bar Button Item Axis Behavior", selection: settings.$duoBarButtonItemAxisBehavior) {
-						LNText("Automatic").tag(UIBarButtonItem.AxisBehavior.automatic.rawValue)
-						LNText("Horizontal Only").tag(UIBarButtonItem.AxisBehavior.horizontalOnly.rawValue)
-						LNText("Vertical Preferred").tag(UIBarButtonItem.AxisBehavior.verticalPreferred.rawValue)
-					}
-				}.tint(.secondary)
-				
-				LNToggle("Embed Popup Content In Arrangement View", isOn: settings.$duoEmbedContentInArrangementView, searchString: searchText)
-			} header: {
-				LNText("iPhone Duo")
-			} footer: {
-				LNText("Controls settings unique to iPhone Duo in standard demo scenes.")
-			}
-		}
-#endif
-#endif
 	}
 	
 	@ViewBuilder
@@ -1292,6 +1296,35 @@ struct SettingsForm : View {
 			}
 		}
 #endif
+	}
+	
+	@available(iOS 27.1, *) @ViewBuilder
+	func iPhoneDuoSettings() -> some View {
+		Section {
+			LNMenuPicker("Vertical Bar Behavior", selection: settings.$duoVerticalBarBehavior) {
+				LNText("Automatic").tag(UIVerticalBarBehavior.automatic.rawValue)
+				LNText("Disabled").tag(UIVerticalBarBehavior.disabled.rawValue)
+			}
+			
+			LNMenuPicker("Bar Button Item Axis Behavior", selection: settings.$duoBarButtonItemAxisBehavior) {
+				LNText("Automatic").tag(UIBarButtonItem.AxisBehavior.automatic.rawValue)
+				LNText("Horizontal Only").tag(UIBarButtonItem.AxisBehavior.horizontalOnly.rawValue)
+				LNText("Vertical Preferred").tag(UIBarButtonItem.AxisBehavior.verticalPreferred.rawValue)
+			}
+		} header: {
+			LNText("Container")
+		}.tint(.secondary)
+		
+		Section {
+			LNMenuPicker("Popup Content Vertical Bar Behavior", selection: settings.$duoPopupContentVerticalBarBehavior) {
+				LNText("Automatic").tag(UIVerticalBarBehavior.automatic.rawValue)
+				LNText("Disabled").tag(UIVerticalBarBehavior.disabled.rawValue)
+			}.tint(.secondary)
+			
+			LNToggle("Embed Popup Content in Arrangement View", isOn: settings.$duoEmbedContentInArrangementView, searchString: searchText)
+		} header: {
+			LNText("Content")
+		}
 	}
 }
 
@@ -1414,6 +1447,7 @@ struct SettingsSidebarToggleRemovalModifier: ViewModifier {
 
 struct SettingsSplitView : View {
 	@Binding var selection: SettingsPage?
+	@Binding var detailPath: [SettingsPage]
 	let onDismiss: (() -> ())?
 	
 	@State private var searchText = ""
@@ -1426,7 +1460,7 @@ struct SettingsSplitView : View {
 	
 	var matchingPages: [SettingsPage] {
 		let form = form
-		return SettingsPage.allCases.filter { form.pageMatchesSearch($0) }
+		return SettingsPage.allCases.filter { $0.parent == nil && form.pageMatchesSearch($0) }
 	}
 	
 	var body: some View {
@@ -1452,24 +1486,35 @@ struct SettingsSplitView : View {
 			.searchable(text: $searchText, placement: .sidebar, prompt: NSLocalizedString("Search", comment: ""))
 			.modifier(SettingsSidebarToggleRemovalModifier())
 		} detail: {
-			NavigationStack {
-				if let selection, matchingPages.contains(selection) {
-					SettingsForm(searchText: $searchText, onDismiss: onDismiss, page: selection, isSplitViewDetail: true)
-				} else {
-					ZStack {
-						Color(.systemGroupedBackground)
-							.ignoresSafeArea()
-						if #available(iOS 17, *), searchText.isEmpty == false {
-							ContentUnavailableView.search(text: searchText)
+			NavigationStack(path: $detailPath) {
+				Group {
+					if let selection, matchingPages.contains(selection) {
+						SettingsForm(searchText: $searchText, onDismiss: onDismiss, page: selection, isSplitViewDetail: true)
+					} else {
+						ZStack {
+							Color(.systemGroupedBackground)
+								.ignoresSafeArea()
+							if #available(iOS 17, *), searchText.isEmpty == false {
+								ContentUnavailableView.search(text: searchText)
+							}
+						}
+						.toolbar {
+							form.settingsToolbar()
 						}
 					}
-					.toolbar {
-						form.settingsToolbar()
-					}
+				}
+				.navigationDestination(for: SettingsPage.self) { page in
+					SettingsForm(searchText: $searchText, onDismiss: onDismiss, page: page, isSplitViewDetail: true)
 				}
 			}
 		}
 		.navigationSplitViewStyle(.balanced)
+		.onChange(of: selection) { selection in
+			//Subpages belong to the page they were pushed from
+			if let page = detailPath.first, page.parent != selection {
+				detailPath = []
+			}
+		}
 		.onChange(of: columnVisibility) { visibility in
 			if visibility != .all {
 				columnVisibility = .all
@@ -1650,6 +1695,7 @@ struct SettingsNavView: View {
 	@Environment(\.dismiss) private var dismiss
 	@State private var selection: SettingsPage?
 	@State private var path: [SettingsPage] = []
+	@State private var detailPath: [SettingsPage] = []
 
 	var body: some View {
 		let onDismiss = onDismiss ?? { dismiss() }
@@ -1660,20 +1706,22 @@ struct SettingsNavView: View {
 					SettingsView(onDismiss: onDismiss)
 				}
 			} else {
-				SettingsSplitView(selection: $selection, onDismiss: onDismiss)
+				SettingsSplitView(selection: $selection, detailPath: $detailPath, onDismiss: onDismiss)
 			}
 		}
 		.onChange(of: horizontalSizeClass) { horizontalSizeClass in
 			if horizontalSizeClass == .compact {
-				path = selection.map { [$0] } ?? []
+				path = (selection.map { [$0] } ?? []) + detailPath
 			} else if let page = path.first {
 				selection = page
+				detailPath = Array(path.dropFirst())
 			}
 		}
 		.onChange(of: path) { path in
 			if let page = path.first {
 				selection = page
 			}
+			detailPath = Array(path.dropFirst())
 		}
 	}
 }
