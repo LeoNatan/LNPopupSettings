@@ -84,8 +84,9 @@ extension AppStorage where Value : ExpressibleByNilLiteral {
 }
 
 extension UIBlurEffect.Style {
-	static let `glass` = UIBlurEffect.Style(rawValue: -1)!
-	static let `clearGlass` = UIBlurEffect.Style(rawValue: -2)!
+	static let glass = UIBlurEffect.Style(rawValue: -1)!
+	static let clearGlass = UIBlurEffect.Style(rawValue: -2)!
+	static let shinyGlass = UIBlurEffect.Style(rawValue: -3)!
 	static let `default` = UIBlurEffect.Style(rawValue: 0xffff)!
 }
 
@@ -286,6 +287,7 @@ extension SearchAdaptingSection: View where Content: View, Header: View, Footer:
 			} else {
 				Section {
 					content
+						.settingsRowBackground()
 				} header: {
 //					if searchString.isEmpty {
 						header
@@ -390,6 +392,17 @@ fileprivate struct ArrayBuilder<T> {
 fileprivate typealias PickerGroupContentBuilder = ArrayBuilder<PickerGroupContent>
 
 @MainActor
+fileprivate extension View {
+	@ViewBuilder
+	func settingsRowBackground() -> some View {
+#if targetEnvironment(macCatalyst)
+		listRowBackground(Color(.secondarySystemFill))
+#else
+		self
+#endif
+	}
+}
+
 fileprivate struct SearchAdaptingPickerGroup<Header: View, SelectionValue: Hashable>: View {
 	let searchString: String
 	let searchTerms: [String]
@@ -424,6 +437,7 @@ fileprivate struct SearchAdaptingPickerGroup<Header: View, SelectionValue: Hasha
 					Picker(selection: selection) {
 						ForEach(Array(content.enumerated()), id: \.offset) {
 							AnyView(erasing: $1.content)
+								.settingsRowBackground()
 						}
 					}
 				} header: {
@@ -436,6 +450,7 @@ fileprivate struct SearchAdaptingPickerGroup<Header: View, SelectionValue: Hasha
 					SearchAdaptingSection("") { _ in
 						Picker(selection: selection) {
 							AnyView(erasing: current.content)
+								.settingsRowBackground()
 						}
 					} header: {
 						if idx == 0 {
@@ -505,6 +520,8 @@ struct PopupSettings: DynamicProperty {
 	@AppStorage(.duoBarButtonItemAxisBehavior, store: .settings) var duoBarButtonItemAxisBehavior: Int = 0
 	@AppStorage(.duoEmbedContentInArrangementView, store: .settings) var duoEmbedContentInArrangementView: Bool = false
 }
+
+let livePreviewHeight: CGFloat = 240
 
 enum SettingsPage: Hashable, CaseIterable, Identifiable {
 	case popupBars
@@ -576,20 +593,19 @@ struct SettingsForm : View {
 	let settings = PopupSettings()
 	
 	@Environment(\.presentationMode) var presentationMode
-	
 	@Environment(\.isSearching) private var isSearching
 	@Environment(\.dismissSearch) private var dismissSearch
+	@Environment(\.verticalSizeClass) private var verticalSizeClass
+	
 	@Binding var searchText: String
 	
 	let onDismiss: (() -> ())?
 	let page: SettingsPage?
-	let isSplitViewDetail: Bool
 	
-	init(searchText: Binding<String>, onDismiss: (() -> ())?, page: SettingsPage? = nil, isSplitViewDetail: Bool = false) {
+	init(searchText: Binding<String>, onDismiss: (() -> ())?, page: SettingsPage? = nil) {
 		_searchText = searchText
 		self.onDismiss = onDismiss
 		self.page = page
-		self.isSplitViewDetail = isSplitViewDetail
 	}
 	
 	struct TransitionType: Identifiable {
@@ -657,43 +673,44 @@ struct SettingsForm : View {
 		return searchTerms.contains { $0.matches(searchText) }
 	}
 	
+	@available(iOS 17.0, *) @ViewBuilder
+	func livePreview() -> some View {
+		SettingsLivePreview()
+			.frame(height: livePreviewHeight)
+			.listRowInsets(EdgeInsets())
+	}
+	
 	@ViewBuilder
-	func pageContent(_ page: SettingsPage, isSplitViewDetail: Bool = false) -> some View {
-		Group {
-			if page == .popupBars {
-				VStack(spacing: 0) {
-					if #available(iOS 17.0, *) {
-						//Not in a List: UIKit does not propagate trait changes to view controllers hosted in list cells
-						GeometryReader { proxy in
-							//Matches inset grouped sections: the layout margin or the safe area inset, whichever is larger
-							let margin: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 20 : 16
-							SettingsLivePreview()
-								.frame(height: 240)
-								.background(Color(.secondarySystemGroupedBackground))
-								.clipShape(RoundedRectangle(cornerRadius: LNPopupSettingsHasOS26Glass() ? 26 : 10, style: .continuous))
-								.padding(.leading, isSplitViewDetail ? margin : max(margin - proxy.safeAreaInsets.leading, 0))
-								.padding(.trailing, max(margin - proxy.safeAreaInsets.trailing, 0))
-						}
-						.frame(height: 240)
-						.padding(.bottom, 18)
-						.background(Color(.systemGroupedBackground))
-					}
-					popupSettingsForm {
-						pageSettings(page)
-					}
-				}
-			} else {
-				popupSettingsForm {
-					pageSettings(page)
-				}
+	func pageContent(_ page: SettingsPage) -> some View {
+		let wantsPreview = page == .popupBars && isSearching == false
+		let wantsPinnedPreview = verticalSizeClass == .regular
+		
+#if targetEnvironment(macCatalyst)
+		popupSettingsForm {
+			pageSettings(page)
+		}
+		.navigationTitle(page.title)
+		.navigationBarTitleDisplayMode(.inline)
+#else
+		LivePreviewTopBar(wantsPreview: wantsPreview, wantsPinnedPreview: wantsPinnedPreview) {
+			popupSettingsForm {
+				pageSettings(page)
+			}
+		} previewContent: {
+			if #available(iOS 17.0, *) {
+				livePreview()
 			}
 		}
 		.navigationTitle(page.title)
 		.navigationBarTitleDisplayMode(.inline)
+#endif
 	}
 	
 	@ViewBuilder
 	func deepSection(_ page: SettingsPage) -> some View {
+#if targetEnvironment(macCatalyst)
+		pageSettings(page)
+#else
 		if isSearching {
 			pageSettings(page)
 		} else {
@@ -701,6 +718,7 @@ struct SettingsForm : View {
 				pageLabel(page)
 			}
 		}
+#endif
 	}
 	
 	@ToolbarContentBuilder
@@ -742,6 +760,7 @@ struct SettingsForm : View {
 #if targetEnvironment(macCatalyst)
 		.toggleStyle(.switch)
 		.controlSize(.mini)
+		.scrollContentBackground(.hidden)
 #else
 		.background {
 			Color(.systemGroupedBackground).edgesIgnoringSafeArea(.all)
@@ -759,7 +778,7 @@ struct SettingsForm : View {
 	
 	var body: some View {
 		if let page {
-			pageContent(page, isSplitViewDetail: isSplitViewDetail)
+			pageContent(page)
 		} else {
 			rootContent
 		}
@@ -844,6 +863,9 @@ struct SettingsForm : View {
 				PickerGroupContent {
 					LNText("Glass").tag(UIBlurEffect.Style.glass)
 					LNText("Clear Glass").tag(UIBlurEffect.Style.clearGlass)
+					if #available(iOS 27, *) {
+						LNText("Shiny Glass").tag(UIBlurEffect.Style.shinyGlass)
+					}
 				} footer: {
 					LNText("Glass styles. Available in iOS 26 and later.")
 				}
@@ -940,7 +962,7 @@ struct SettingsForm : View {
 			LNText("Progress View Style")
 		}
 		
-		if LNPopupSettingsHasOS26Glass() {
+		if #unavailable(iOS 27.0), LNPopupSettingsHasOS26Glass() {
 			SearchAdaptingSection(searchText) { searchText in
 				LNToggle("Bar Shine", isOn: settings.$shineEnabled, searchString: searchText)
 			} header: {
@@ -1349,32 +1371,32 @@ struct SettingsSearchableModifier<S: StringProtocol>: ViewModifier {
 				isFocused = false
 			})
 			.safeAreaBar(edge: .top) {
-			HStack(spacing: 6) {
-				Image(systemName: "magnifyingglass")
-					.padding(.leading, 12)
-					.foregroundStyle(.secondary)
-				TextField(text: text) {
-					Text(prompt)
-						.foregroundStyle(Color.secondary)
-				}
-				.focused($isFocused)
-				if !text.wrappedValue.isEmpty {
-					Button {
-						text.wrappedValue = ""
-					} label: {
-						Image(systemName: "xmark.circle.fill")
-							.padding(.trailing, 12)
+				HStack(spacing: 6) {
+					Image(systemName: "magnifyingglass")
+						.padding(.leading, 12)
+						.foregroundStyle(.secondary)
+					TextField(text: text) {
+						Text(prompt)
+							.foregroundStyle(Color.secondary)
 					}
-					.buttonStyle(.borderless)
-					.tint(.primary)
-					.transition(.scale(scale: 0.8).combined(with: .opacity).animation(.interactiveSpring))
+					.focused($isFocused)
+					if !text.wrappedValue.isEmpty {
+						Button {
+							text.wrappedValue = ""
+						} label: {
+							Image(systemName: "xmark.circle.fill")
+								.padding(.trailing, 12)
+						}
+						.buttonStyle(.borderless)
+						.tint(.primary)
+						.transition(.scale(scale: 0.8).combined(with: .opacity).animation(.interactiveSpring))
+					}
 				}
-			}
-			.fontWeight(.medium)
-			.frame(height: 36)
-			.glassEffect()
-			.padding(.horizontal, 16)
-			.padding(.vertical, 8)
+				.fontWeight(.medium)
+				.frame(height: 36)
+				.glassEffect()
+				.padding(.horizontal, 16)
+				.padding(.vertical, 8)
 		}
 #else
 		if #available(iOS 26, *), LNPopupSettingsHasOS26Glass() {
@@ -1489,7 +1511,7 @@ struct SettingsSplitView : View {
 			NavigationStack(path: $detailPath) {
 				Group {
 					if let selection, matchingPages.contains(selection) {
-						SettingsForm(searchText: $searchText, onDismiss: onDismiss, page: selection, isSplitViewDetail: true)
+						SettingsForm(searchText: $searchText, onDismiss: onDismiss, page: selection)
 					} else {
 						ZStack {
 							Color(.systemGroupedBackground)
@@ -1504,13 +1526,12 @@ struct SettingsSplitView : View {
 					}
 				}
 				.navigationDestination(for: SettingsPage.self) { page in
-					SettingsForm(searchText: $searchText, onDismiss: onDismiss, page: page, isSplitViewDetail: true)
+					SettingsForm(searchText: $searchText, onDismiss: onDismiss, page: page)
 				}
 			}
 		}
 		.navigationSplitViewStyle(.balanced)
 		.onChange(of: selection) { selection in
-			//Subpages belong to the page they were pushed from
 			if let page = detailPath.first, page.parent != selection {
 				detailPath = []
 			}
@@ -1580,6 +1601,10 @@ class SettingsViewController: UIHostingController<SettingsNavView> {
 #endif
 		
 		self.preferredContentSize = CGSize(width: width, height: 600)
+
+#if targetEnvironment(macCatalyst)
+		view.backgroundColor = .clear
+#endif
 	}
 	
 	enum ResetAlertChoice {
@@ -1700,6 +1725,9 @@ struct SettingsNavView: View {
 	var body: some View {
 		let onDismiss = onDismiss ?? { dismiss() }
 
+#if targetEnvironment(macCatalyst)
+		SettingsView(onDismiss: onDismiss)
+#else
 		Group {
 			if horizontalSizeClass == .compact {
 				NavigationStack(path: $path) {
@@ -1723,6 +1751,7 @@ struct SettingsNavView: View {
 			}
 			detailPath = Array(path.dropFirst())
 		}
+#endif
 	}
 }
 
@@ -1748,6 +1777,59 @@ extension EnvironmentValues {
 	
 	@Entry var isSearching: Bool = false
 	@Entry var dismissSearch: _DismissSearchAction = .empty
+}
+#else
+fileprivate struct LivePreviewTopBar<C: View, H: View>: View {
+	let wantsPreview: Bool
+	let wantsPinnedPreview: Bool
+	let content: C
+	let previewContent: H
+	
+	@Environment(\.horizontalSizeClass) var horizontalSizeClass
+	
+	init(wantsPreview: Bool, wantsPinnedPreview: Bool, @ViewBuilder content: () -> C, @ViewBuilder previewContent: () -> H) {
+		self.wantsPreview = wantsPreview
+		self.wantsPinnedPreview = wantsPinnedPreview
+		self.content = content()
+		self.previewContent = previewContent()
+	}
+	
+	@State var innerSafeAreaInsets = EdgeInsets()
+	@State var innerContentMargins: EdgeInsets?
+	
+	var body: some View {
+		if #available(iOS 26.0, *) {
+			content
+				.safeAreaBar(edge: .top) {
+					if wantsPreview, wantsPinnedPreview {
+						previewContent
+							.frame(height: livePreviewHeight)
+							.cornerRadius(26)
+							.padding(.vertical)
+							.onGeometryChange(for: EdgeInsets.self) { proxy in
+								return proxy.safeAreaInsets
+							} action: { safeAreaInsets in
+								innerSafeAreaInsets = safeAreaInsets
+							}
+						//SwiftUI is a buggy retarded mess #1
+							.padding(.trailing, /*innerSafeAreaInsets.leading > 20 && innerSafeAreaInsets.trailing == 0 ? 20*/ innerContentMargins?.trailing ?? 0/* : 0*/)
+					}
+				}
+			//SwiftUI is a buggy retarded mess #2
+				.safeAreaPadding(.leading, horizontalSizeClass == .regular ? 20 : nil)
+				.onGeometryChange(for: EdgeInsets?.self) { proxy in
+					if #available(anyAppleOS 27.1, *) {
+						return proxy.contentMargins(for: .container)
+					} else {
+						return nil
+					}
+				} action: { contentMargins in
+					innerContentMargins = contentMargins
+				}
+		} else {
+			content
+		}
+	}
 }
 #endif
 
@@ -1796,3 +1878,64 @@ class SettingsViewController: UIHostingController<NoSettingsView> {
 }
 
 #endif
+
+@MainActor
+extension UIVisualEffect {
+	fileprivate
+	static
+	var currentPopupBlurEffectStyleOverride: Int? {
+		guard let rawValue = UserDefaults.settings.object(forKey: .visualEffectViewBlurEffect) as? Int, rawValue != UIBlurEffect.Style.default.rawValue else {
+			return nil
+		}
+		
+		return rawValue
+	}
+	
+	static
+	var currentPopupBackground: UIBlurEffect? {
+		guard let rawValue = currentPopupBlurEffectStyleOverride, rawValue >= 0, let style = UIBlurEffect.Style(rawValue: rawValue) else {
+			return nil
+		}
+		
+		return UIBlurEffect(style: style)
+	}
+	
+	static
+	var currentPopupFloatingBackground: UIVisualEffect? {
+		guard let rawValue = currentPopupBlurEffectStyleOverride else {
+			return nil
+		}
+		
+		if rawValue == UIBlurEffect.Style.shinyGlass.rawValue {
+			guard #available(iOS 27.0, *) else {
+				return nil
+			}
+			
+			let glassEffect = UIGlassEffect.shiny
+			glassEffect.isInteractive = true
+			return glassEffect
+		}
+		
+		if rawValue < 0 {
+			guard #available(iOS 26.0, *), LNPopupSettingsHasOS26Glass(), let style = UIGlassEffect.Style(rawValue: abs(rawValue) - 1) else {
+				return nil
+			}
+			
+			let glassEffect = UIGlassEffect(style: style)
+			glassEffect.isInteractive = true
+			return glassEffect
+		}
+		
+		return currentPopupBackground
+	}
+}
+
+@_cdecl("PopupSettingsCurrentBackgroundEffect") @MainActor
+func __PopupSettingsCurrentBackgroundEffect() -> UIBlurEffect? {
+	UIVisualEffect.currentPopupBackground
+}
+
+@_cdecl("PopupSettingsCurrentFloatingBackgroundEffect") @MainActor
+func __PopupSettingsCurrentFloatingBackgroundEffect() -> UIVisualEffect? {
+	UIVisualEffect.currentPopupFloatingBackground
+}

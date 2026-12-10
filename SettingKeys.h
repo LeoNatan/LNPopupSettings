@@ -62,6 +62,8 @@ extern PopupSetting const PopupSettingDuoVerticalBarBehavior;
 extern PopupSetting const PopupSettingDuoPopupContentVerticalBarBehavior;
 extern PopupSetting const PopupSettingDuoEmbedContentInArrangementView;
 
+UIBlurEffect* _Nullable PopupSettingsCurrentBackgroundEffect(void) NS_REFINED_FOR_SWIFT;
+UIVisualEffect* _Nullable PopupSettingsCurrentFloatingBackgroundEffect(void) NS_REFINED_FOR_SWIFT;
 
 @interface NSUserDefaults (LNPopupSettings)
 
